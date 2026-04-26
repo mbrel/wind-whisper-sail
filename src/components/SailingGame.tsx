@@ -468,6 +468,24 @@ function drawBoat(ctx: CanvasRenderingContext2D, s: GameState) {
   ctx.lineWidth = 1;
   ctx.stroke();
 
+  // Rudder/tiller — small, subtle indicator of steering input.
+  // Pivots at the stern; angle is purely visual (heading already changes via keys).
+  ctx.save();
+  ctx.translate(-22, 0);
+  ctx.rotate((s.rudderAngle * Math.PI) / 180);
+  ctx.beginPath();
+  ctx.moveTo(0, 0);
+  ctx.lineTo(-12, 0);
+  ctx.strokeStyle = "oklch(0.35 0.05 240 / 0.55)";
+  ctx.lineWidth = 1.5;
+  ctx.lineCap = "round";
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(0, 0, 1.5, 0, Math.PI * 2);
+  ctx.fillStyle = "oklch(0.35 0.05 240 / 0.6)";
+  ctx.fill();
+  ctx.restore();
+
   // Mast (pivot point for the sail)
   ctx.beginPath();
   ctx.arc(0, 0, 3.5, 0, Math.PI * 2);
