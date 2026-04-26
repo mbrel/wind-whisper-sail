@@ -307,6 +307,15 @@ export function SailingGame() {
     };
   }, []);
 
+  const pressKey = (key: string, down: boolean) => {
+    if (down) {
+      keysRef.current.add(key);
+      setNeedsFocus(false);
+    } else {
+      keysRef.current.delete(key);
+    }
+  };
+
   return (
     <div
       className="relative h-screen w-screen overflow-hidden bg-[oklch(0.92_0.04_220)]"
@@ -314,9 +323,11 @@ export function SailingGame() {
     >
       <canvas ref={canvasRef} className="absolute inset-0" />
 
+      <TouchControls onPress={pressKey} />
+
       {needsFocus && !finished && (
         <div className="pointer-events-none absolute bottom-4 left-1/2 -translate-x-1/2 rounded-full bg-foreground/70 px-3 py-1 text-xs text-background">
-          Click to play — use arrow keys
+          Use arrows or on-screen controls
         </div>
       )}
 
@@ -333,6 +344,84 @@ export function SailingGame() {
           </div>
         </div>
       )}
+    </div>
+  );
+}
+
+// ===== Touch controls =====
+
+function TouchControls({
+  onPress,
+}: {
+  onPress: (key: string, down: boolean) => void;
+}) {
+  const bind = (key: string) => {
+    const press = (e: React.PointerEvent) => {
+      e.preventDefault();
+      (e.target as Element).setPointerCapture?.(e.pointerId);
+      onPress(key, true);
+    };
+    const release = (e: React.PointerEvent) => {
+      e.preventDefault();
+      onPress(key, false);
+    };
+    return {
+      onPointerDown: press,
+      onPointerUp: release,
+      onPointerCancel: release,
+      onPointerLeave: release,
+    };
+  };
+
+  const btn =
+    "flex items-center justify-center rounded-full bg-foreground/15 text-background backdrop-blur-md select-none active:bg-foreground/30 transition shadow-md";
+
+  return (
+    <div
+      className="pointer-events-none absolute inset-x-0 bottom-0 hidden md:hidden [@media(pointer:coarse)]:flex max-md:flex items-end justify-between p-4 pb-6"
+      style={{ touchAction: "none" }}
+    >
+      {/* Sail trim — left */}
+      <div className="pointer-events-auto flex flex-col items-center gap-2">
+        <button
+          aria-label="Trim sail in"
+          className={`${btn} h-14 w-14 text-2xl`}
+          {...bind("ArrowLeft")}
+        >
+          ▲
+        </button>
+        <span className="rounded bg-foreground/40 px-2 py-0.5 text-[10px] uppercase tracking-wider text-background">
+          Sail
+        </span>
+        <button
+          aria-label="Ease sail out"
+          className={`${btn} h-14 w-14 text-2xl`}
+          {...bind("ArrowRight")}
+        >
+          ▼
+        </button>
+      </div>
+
+      {/* Steering — right */}
+      <div className="pointer-events-auto flex flex-col items-center gap-2">
+        <button
+          aria-label="Head up (toward wind)"
+          className={`${btn} h-16 w-16 text-2xl`}
+          {...bind("ArrowUp")}
+        >
+          ▲
+        </button>
+        <span className="rounded bg-foreground/40 px-2 py-0.5 text-[10px] uppercase tracking-wider text-background">
+          Steer
+        </span>
+        <button
+          aria-label="Bear away (with wind)"
+          className={`${btn} h-16 w-16 text-2xl`}
+          {...bind("ArrowDown")}
+        >
+          ▼
+        </button>
+      </div>
     </div>
   );
 }
