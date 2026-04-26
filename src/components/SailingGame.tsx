@@ -7,6 +7,7 @@ import { useEffect, useRef, useState } from "react";
 // - Optimal sail angle for a beam reach ≈ 45°.
 
 const TURN_RATE = 60; // deg/sec
+const TRIM_RATE = 60; // deg/sec
 const MAX_SAIL = 80;
 const MAX_SPEED_PXPS = 60;
 const FINISH_RADIUS = 36;
