@@ -1,35 +1,26 @@
 ## Goal
 
-Keep the compass zone labels (Empopada, Largo, Través, Ceñida, No-go) upright on screen no matter which way the boat is pointing. Right now the entire compass is rotated by the boat's heading, so the labels rotate with it and end up upside down when the boat sails toward the top of the screen.
+Add an always-visible numeric speed readout (0–100%) plus a thin progress bar in the top-left HUD, so the player can immediately see how heading and sail trim affect speed.
 
-## Cause
+## Design
 
-In `drawCompass` (`src/components/SailingGame.tsx`), the canvas is rotated by `s.heading` so the wedges and ticks follow the boat. Labels are drawn into that same rotated frame with plain `ctx.fillText(...)`, so they inherit the rotation. Wedges should rotate with the boat (they represent points of sail relative to the bow), but text needs to stay readable in screen space.
+- Top-left fixed HUD card with two lines:
+  - "SPEED" label
+  - Big number (e.g. "73%") + thin horizontal bar that fills proportionally
+- Color shifts subtly: red below 30%, amber 30–70%, green above 70% — quick at-a-glance feedback without needing text.
+- Reads `speed` directly from `stateRef` via a small interval (4–6 fps is enough for a HUD; no need to re-render on every animation frame).
 
-## Fix
+## Edits in `src/components/SailingGame.tsx`
 
-In the label-drawing loop only (lines 605–621 in `src/components/SailingGame.tsx`), counter-rotate each label by `-heading` around its anchor point so it lands at the correct wedge position but renders upright on screen.
-
-```ts
-const counterRot = -(s.heading * Math.PI) / 180;
-for (const w of wedges) {
-  if (seen.has(w.key)) continue;
-  seen.add(w.key);
-  // ...fillStyle as before...
-  const lx = Math.cos(w.mid) * labelR;
-  const ly = Math.sin(w.mid) * labelR;
-  ctx.save();
-  ctx.translate(lx, ly);
-  ctx.rotate(counterRot);
-  ctx.fillText(w.label, 0, 0);
-  ctx.restore();
-}
-```
-
-Wedges, ticks, and the active highlight stay rotated with the boat — only the text is made screen-upright.
+1. Add a `speedPct` React state (0–100, integer).
+2. In the existing `useEffect`, add a `setInterval` (every 150ms) that reads `stateRef.current?.speed`, converts to a rounded percentage, and calls `setSpeedPct`. Clear it in cleanup.
+3. Add a new HUD div absolutely positioned top-left (`absolute top-3 left-3`) with:
+   - Small uppercase "Speed" label
+   - Large monospaced number with `%`
+   - Thin bar (`h-1 w-32 rounded-full bg-foreground/10`) with inner fill width = `speedPct%` and color from the threshold above.
+4. Hide the HUD when `finished` is true (cleaner finish screen).
 
 ## Out of scope
 
-- Wedge / tick layout — unchanged.
-- Compass colors, sizes, font — unchanged.
-- Boat, sail, wake rendering — unchanged.
+- Removing the existing visual cues (wake + speed ring) — they stay; the number complements them.
+- Showing angle-to-wind / sail-trim numbers — only speed for now, per the request.
