@@ -466,24 +466,32 @@ function drawBoat(ctx: CanvasRenderingContext2D, s: GameState) {
   ctx.fill();
 
   // Sail — triangular fabric sail pivoting from the mast.
-  // The boom rotates by sailAngle; the leech (back edge) curves outward to
-  // clearly read as flexible fabric bellied out by wind pressure.
+  // CONSTRAINT: the sail must always be on the leeward side of the boat.
+  // Wind blows toward +y (world-down), so the leeward side is whichever side
+  // of the boat's centerline points more toward +y in world space.
+  // We compute that in BOAT-LOCAL coordinates (the canvas is already rotated
+  // by `heading`): the world-down vector becomes (sin(-heading), cos(-heading))
+  // = (-sin(heading), cos(heading)) in local space. Its sign on the local-y
+  // axis tells us which local-y side is leeward.
   const headRad = (s.heading * Math.PI) / 180;
-  // Determine leeward side: which side of the boat the wind hits.
-  // World wind = (0, 1). Local-y component after rotating by -heading = cos(heading).
-  const lwy = Math.cos(headRad);
-  const side = lwy >= 0 ? -1 : 1;
+  // local-y component of world-down vector after rotating by -heading:
+  const localDownY = Math.cos(headRad);
+  // side = +1 means leeward is local +y; -1 means local -y. If exactly zero
+  // (boat pointing straight up/down), default to +1 so the sail picks a side.
+  const side = localDownY >= 0 ? 1 : -1;
 
   const sailLen = 40;
   const sa = (s.sailAngle * Math.PI) / 180;
 
-  // Boom endpoint (clew of the sail): runs from mast (0,0) backward and outward.
+  // Boom: pivots from mast at (0,0) going aft (-x) and swinging out toward
+  // the leeward side (local ±y). At sa=0 it's straight aft along the hull;
+  // at sa=80° it's nearly perpendicular to the hull on the leeward side.
   const clewX = -Math.cos(sa) * sailLen;
   const clewY = side * Math.sin(sa) * sailLen;
 
-  // Belly: control point pushed perpendicular to the boom, toward leeward.
-  // Eased sail (large sailAngle) looks fuller; tight sail looks flatter.
-  const belly = 6 + Math.sin(sa) * 10;
+  // Belly: perpendicular to the boom, pushed further toward leeward (downwind).
+  // Larger when sail is eased — looks like fabric inflated by wind.
+  const belly = 6 + Math.sin(sa) * 12;
   const perpX = Math.sin(sa) * side;
   const perpY = Math.cos(sa) * side;
   const ctrlX = clewX / 2 + perpX * belly;
