@@ -8,7 +8,7 @@ import { useEffect, useRef, useState } from "react";
 
 const TURN_RATE = 60; // deg/sec
 const TRIM_RATE = 60; // deg/sec
-const MAX_SAIL = 80;
+const MAX_SAIL = 85;
 const MAX_SPEED_PXPS = 25;
 const FINISH_RADIUS = 36;
 const OPTIMAL_SAIL = 45; // for a beam reach with wind from abeam
@@ -73,57 +73,48 @@ function computeSpeed(
   sailAngle: number,
   windStrength: number,
 ): number {
-  // `a` = angle measured FROM the into-wind direction.
-  //   0   = pointing straight into the wind (no-go)
-  //   90  = beam reach
-  //   180 = sailing dead downwind (empopada)
-  const a = 180 - angleToWind(heading);
+  // `a` = angleToWind, used directly per the learning-focused spec.
+  //   0   = sailing dead downwind (empopada)
+  //   90  = beam reach (través) — fastest
+  //   180 = into the wind (no-go)
+  const a = angleToWind(heading);
 
-  // 1. Point-of-sail efficiency curve (per the design spec).
-  //    Never zero — even in irons the boat keeps a small drift.
+  // 1. Point-of-sail efficiency curve. Never zero — even in irons the boat
+  //    keeps a small drift. Numbers come straight from the spec.
   let pointOfSailFactor: number;
-  if (a < 45) {
-    // No-go: 0.1 → 0.3
-    pointOfSailFactor = 0.1 + (a / 45) * 0.2;
-  } else if (a < 90) {
-    // Close-hauled → beam reach: 0.5 → 1.0
-    pointOfSailFactor = 0.5 + ((a - 45) / 45) * 0.5;
-  } else if (a < 135) {
-    // Beam → broad reach: 1.0 → 0.9
-    pointOfSailFactor = 1.0 - ((a - 90) / 45) * 0.1;
+  if (a < 40) {
+    // Empopada (downwind): 0.7 → 0.8
+    pointOfSailFactor = 0.7 + (a / 40) * 0.1;
+  } else if (a < 80) {
+    // Largo (broad reach): 0.8 → 0.95
+    pointOfSailFactor = 0.8 + ((a - 40) / 40) * 0.15;
+  } else if (a <= 100) {
+    // Través (beam reach): peaks at 1.0 at 90°, eases to 0.95 at the edges
+    pointOfSailFactor = 1.0 - (Math.abs(a - 90) / 10) * 0.05;
+  } else if (a <= 140) {
+    // Ceñida (close-hauled): 0.9 → 0.7
+    pointOfSailFactor = 0.9 - ((a - 100) / 40) * 0.2;
   } else {
-    // Broad → empopada: 0.9 → 0.7
-    pointOfSailFactor = 0.9 - ((a - 135) / 45) * 0.2;
+    // No-go: 0.4 → 0.2
+    pointOfSailFactor = 0.4 - ((a - 140) / 40) * 0.2;
   }
 
-  // 2. Optimal sail per point of sail (~half the angle off the wind),
-  //    further eased in stronger wind. Forgiving tolerance — small mistrim
-  //    barely matters; only large errors visibly slow the boat.
-  const baseOptimal = Math.max(8, Math.min(80, a * 0.5));
-  const optimalSail = baseOptimal + (windStrength - 1.0) * 25;
+  // 2. Optimal sail per point of sail. Spec gives clamp range [5°, 85°].
+  //    Interpretation (matching real sailing + the existing sail render):
+  //    tight when pointing into the wind, fully open when running downwind.
+  //    At beam reach (a=90) → optimal ≈ 45°.
+  const optimalSail = Math.max(5, Math.min(85, (180 - a) / 2));
+
+  // 3. Trim efficiency — exact spec formula. Even worst trim keeps 50%.
   const trimError = Math.abs(sailAngle - optimalSail);
-  let trimEff = Math.max(0.5, 1 - trimError / 45);
+  const trimFactor = Math.max(0.5, Math.min(1, 1 - trimError / 50));
 
-  // 3. Overpowered: gust + sail too tight → soft penalty (floor 0.55).
-  if (windStrength > 1.0 && sailAngle < optimalSail) {
-    const overGust = windStrength - 1.0;
-    const tooTight = (optimalSail - sailAngle) / 45;
-    trimEff *= Math.max(0.55, 1 - overGust * tooTight * 3);
-  }
-  // 4. Underpowered: lull + sail too open → soft penalty (floor 0.55).
-  if (windStrength < 1.0 && sailAngle > optimalSail) {
-    const lull = 1.0 - windStrength;
-    const tooLoose = (sailAngle - optimalSail) / 45;
-    trimEff *= Math.max(0.55, 1 - lull * tooLoose * 3);
-  }
+  // 4. Speed is linear in wind strength (no hidden curves).
+  let speed = pointOfSailFactor * trimFactor * windStrength;
 
-  // Wind enters speed super-linearly so gusts and lulls are obvious.
-  const windPower = Math.pow(windStrength, 1.6);
-  let speed = pointOfSailFactor * trimEff * windPower;
-
-  // Minimum speed floor: outside the no-go zone the boat must always feel
-  // like it's sailing, regardless of trim or lulls.
-  if (a >= 45) {
+  // 5. Minimum-speed rule: outside the no-go zone the boat must always feel
+  //    like it's sailing, regardless of trim or lulls.
+  if (a < 140) {
     speed = Math.max(0.3, speed);
   }
 
@@ -242,13 +233,13 @@ export function SailingGame() {
         if (keysRef.current.has("ArrowDown")) rudderTarget = 15;
         s.rudderAngle += (rudderTarget - s.rudderAngle) * Math.min(1, dt * 8);
 
-        // Wind gusts: smooth deterministic oscillation, ~0.6..1.4 (wider range,
-        // a bit faster so gusts and lulls are unmistakable).
+        // Wind gusts: smooth deterministic oscillation, 0.85..1.15. Gentle
+        // swell only — direction never changes, strength never reverses.
         s.windPhase += dt;
         const gust =
-          0.28 * Math.sin(s.windPhase * 0.55) +
-          0.12 * Math.sin(s.windPhase * 1.3 + 1.3);
-        s.windStrength = Math.max(0.55, Math.min(1.45, 1.0 + gust));
+          0.10 * Math.sin(s.windPhase * 0.55) +
+          0.05 * Math.sin(s.windPhase * 1.3 + 1.3);
+        s.windStrength = Math.max(0.85, Math.min(1.15, 1.0 + gust));
 
         // Speed (faster smoothing so gusts register quickly)
         const target = computeSpeed(s.heading, s.sailAngle, s.windStrength);
