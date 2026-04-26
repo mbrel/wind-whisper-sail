@@ -663,41 +663,45 @@ function drawWindField(
     );
   };
 
-  // 1. Draw curves spanning the full screen height.
+  // 1. Draw curves within the top band, fading toward the bottom of the band.
   for (const lane of lanes) {
-    ctx.beginPath();
-    ctx.moveTo(sampleX(lane, yStart), yStart);
+    let prevX = sampleX(lane, yStart);
+    let prevY = yStart;
     for (let y = yStart + segH; y <= yEnd; y += segH) {
-      ctx.lineTo(sampleX(lane, y), y);
+      const x = sampleX(lane, y);
+      const segAlpha = alpha * fadeFor((prevY + y) / 2);
+      if (segAlpha > 0.01) {
+        ctx.strokeStyle = `oklch(0.42 0.06 230 / ${segAlpha})`;
+        ctx.beginPath();
+        ctx.moveTo(prevX, prevY);
+        ctx.lineTo(x, y);
+        ctx.stroke();
+      }
+      prevX = x;
+      prevY = y;
     }
-    ctx.stroke();
   }
 
-  // 2. Chevron arrowheads scrolling down each lane — denser so multiple
-  //    chevrons appear in every lane top-to-bottom.
-  const chevronAlpha = Math.min(0.9, alpha + 0.3);
-  ctx.strokeStyle = `oklch(0.38 0.07 230 / ${chevronAlpha})`;
+  // 2. Chevron arrowheads scrolling down each lane within the band.
   ctx.lineWidth = Math.max(1.2, lineWidth);
-  const chevSpacing = 90;
+  const chevSpacing = 80;
   const chevOffset = (s.windPhase * scrollSpeed) % chevSpacing;
+  const baseChevAlpha = Math.min(0.9, alpha + 0.3);
   for (const lane of lanes) {
-    for (
-      let y = -40 + chevOffset;
-      y < h + 40;
-      y += chevSpacing
-    ) {
+    for (let y = -20 + chevOffset; y < yEnd; y += chevSpacing) {
+      const fade = fadeFor(y);
+      if (fade <= 0.05) continue;
       const x = sampleX(lane, y);
-      // Tangent: derivative of sampleX with respect to y, dominated by the main sine.
       const dy = 1;
       const dx = sampleX(lane, y + 6) - sampleX(lane, y - 6);
       const len = Math.hypot(dx, dy * 12) || 1;
       const tx = dx / len;
       const ty = (dy * 12) / len;
-      // Perpendicular for the chevron wings
       const px = -ty;
       const py = tx;
       const wing = 4;
       const back = 5;
+      ctx.strokeStyle = `oklch(0.38 0.07 230 / ${baseChevAlpha * fade})`;
       ctx.beginPath();
       ctx.moveTo(x - tx * back + px * wing, y - ty * back + py * wing);
       ctx.lineTo(x, y);
