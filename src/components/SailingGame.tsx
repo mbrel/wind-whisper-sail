@@ -518,23 +518,21 @@ function draw(
   drawBoat(ctx, s);
 }
 
-// Six points of sail relative to wind (wind blows toward +y).
-// Returns index 0..5 for: no-go, close-hauled, beam, broad, downwind, (mirror handled).
-type ZoneKey = "nogo" | "close" | "beam" | "broad" | "down";
+// Five points of sail keyed off `angleToWind` directly.
+//   0–45    → empopada (downwind)
+//   45–80   → largo (broad reach)
+//   80–100  → través (beam reach)
+//   100–140 → ceñida (close reach / close-hauled)
+//   140–180 → no-go zone
+type ZoneKey = "down" | "broad" | "beam" | "close" | "nogo";
 
 function pointOfSailZone(headingDeg: number): ZoneKey {
-  // Angle between boat heading and wind direction (+y = 90° in canvas coords).
-  // Heading 0 = +x (right). Wind dir = 90°. Diff to wind = |heading - 90|.
-  const h = ((headingDeg % 360) + 360) % 360;
-  let diff = Math.abs(h - 90);
-  if (diff > 180) diff = 360 - diff;
-  // diff = 0 → sailing dead downwind (with the wind). diff = 180 → into wind.
-  const intoWind = 180 - diff; // 0 = downwind, 180 = into wind
-  if (intoWind >= 157.5) return "nogo";
-  if (intoWind >= 112.5) return "close";
-  if (intoWind >= 67.5) return "beam";
-  if (intoWind >= 22.5) return "broad";
-  return "down";
+  const a = angleToWind(headingDeg);
+  if (a < 45) return "down";
+  if (a < 80) return "broad";
+  if (a <= 100) return "beam";
+  if (a <= 140) return "close";
+  return "nogo";
 }
 
 function drawCompass(ctx: CanvasRenderingContext2D, s: GameState) {
