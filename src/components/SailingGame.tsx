@@ -172,8 +172,15 @@ export function SailingGame() {
         if (keysRef.current.has("ArrowDown")) rudderTarget = 15;
         s.rudderAngle += (rudderTarget - s.rudderAngle) * Math.min(1, dt * 8);
 
+        // Wind gusts: smooth deterministic oscillation, ~0.8..1.2.
+        s.windPhase += dt;
+        const gust =
+          0.14 * Math.sin(s.windPhase * 0.45) +
+          0.06 * Math.sin(s.windPhase * 1.1 + 1.3);
+        s.windStrength = 1.0 + gust;
+
         // Speed
-        const target = computeSpeed(s.heading, s.sailAngle);
+        const target = computeSpeed(s.heading, s.sailAngle, s.windStrength);
         s.speed += (target - s.speed) * Math.min(1, dt * 3);
 
         // Move
