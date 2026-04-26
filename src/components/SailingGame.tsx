@@ -280,6 +280,9 @@ function draw(
   ctx.fillStyle = "oklch(0.88 0.05 220)";
   ctx.fillRect(0, 0, w, h);
 
+  // Coastline (flat sand shapes hugging the edges, no overlap with circuit)
+  drawCoast(ctx, w, h);
+
   // Subtle dot grid
   ctx.fillStyle = "oklch(0.96 0.02 220 / 0.5)";
   const step = 36;
@@ -291,14 +294,16 @@ function draw(
     }
   }
 
-  // Faint horizontal guide line A → B
+  // Faint dashed guide path through all waypoints in order
   ctx.save();
-  ctx.strokeStyle = "oklch(0.5 0.05 220 / 0.3)";
+  ctx.strokeStyle = "oklch(0.35 0.05 240 / 0.22)";
   ctx.lineWidth = 1.5;
   ctx.setLineDash([6, 8]);
   ctx.beginPath();
-  ctx.moveTo(s.start.x, s.start.y);
-  ctx.lineTo(s.finish.x, s.finish.y);
+  ctx.moveTo(s.waypoints[0].x, s.waypoints[0].y);
+  for (let i = 1; i < s.waypoints.length; i++) {
+    ctx.lineTo(s.waypoints[i].x, s.waypoints[i].y);
+  }
   ctx.stroke();
   ctx.setLineDash([]);
   ctx.restore();
@@ -306,9 +311,32 @@ function draw(
   // Wind arrow (top center, pointing down)
   drawWindArrow(ctx, w / 2, 50, s.windStrength);
 
-  // Markers A and B
-  drawMarker(ctx, s.start.x, s.start.y, "oklch(0.18 0.01 240)", "A");
-  drawMarker(ctx, s.finish.x, s.finish.y, "oklch(0.18 0.01 240)", "B");
+  // Waypoints A, B, C, D — highlight current target with a pulsing ring
+  const now = performance.now() / 1000;
+  for (let i = 0; i < s.waypoints.length; i++) {
+    const wp = s.waypoints[i];
+    const isActive = i === s.currentTarget;
+    const isPassed = i < s.currentTarget;
+    if (isActive) {
+      // Pulsing outer ring
+      const pulse = 0.5 + 0.5 * Math.sin(now * 3);
+      ctx.beginPath();
+      ctx.arc(wp.x, wp.y, 18 + pulse * 10, 0, Math.PI * 2);
+      ctx.strokeStyle = `oklch(0.55 0.18 25 / ${0.45 - pulse * 0.3})`;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    }
+    const radius = isActive ? 16 : 12;
+    const alpha = isPassed ? 0.35 : 1;
+    drawMarker(
+      ctx,
+      wp.x,
+      wp.y,
+      `oklch(0.18 0.01 240 / ${alpha})`,
+      wp.id,
+      radius,
+    );
+  }
 
   // Wake (behind boat)
   drawWake(ctx, s);
