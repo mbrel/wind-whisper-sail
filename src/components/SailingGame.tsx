@@ -574,7 +574,7 @@ function drawBoat(ctx: CanvasRenderingContext2D, s: GameState) {
 
   // Belly: perpendicular to the boom, pushed further toward leeward (downwind).
   // Larger when sail is eased — looks like fabric inflated by wind.
-  const belly = 6 + Math.sin(sa) * 12;
+  const belly = (4 + Math.sin(sa) * 10) * (0.7 + s.windStrength * 0.5);
   const perpX = Math.sin(sa) * side;
   const perpY = Math.cos(sa) * side;
   const ctrlX = clewX / 2 + perpX * belly;
