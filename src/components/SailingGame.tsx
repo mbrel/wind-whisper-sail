@@ -323,7 +323,18 @@ export function SailingGame() {
     >
       <canvas ref={canvasRef} className="absolute inset-0" />
 
+      {/* Subtle keyboard hints — desktop only; mobile already has on-screen buttons. */}
+      <div className="pointer-events-none absolute bottom-3 right-3 hidden select-none font-mono text-[10px] leading-tight text-foreground/40 md:block">
+        <div className="grid grid-cols-[auto_auto] gap-x-2 gap-y-0.5">
+          <span className="text-right">↑</span><span>Orzar</span>
+          <span className="text-right">↓</span><span>Arribar</span>
+          <span className="text-right">←</span><span>Cazar vela</span>
+          <span className="text-right">→</span><span>Amollar vela</span>
+        </div>
+      </div>
+
       <TouchControls onPress={pressKey} />
+
 
       {needsFocus && !finished && (
         <div className="pointer-events-none absolute bottom-4 left-1/2 -translate-x-1/2 rounded-full bg-foreground/70 px-3 py-1 text-xs text-background">
