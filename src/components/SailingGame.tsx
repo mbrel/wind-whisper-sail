@@ -93,23 +93,26 @@ function computeSpeed(
   const baseOptimal = Math.max(8, Math.min(80, intoWind * 0.5));
   const optimalSail = baseOptimal + (windStrength - 1.0) * 25;
 
+  // Tighter tolerance — mistrim now bites sooner.
   const trimError = Math.abs(sailAngle - optimalSail);
-  let trimEff = Math.max(0, 1 - trimError / 35);
+  let trimEff = Math.max(0, 1 - trimError / 25);
 
-  // 3. Overpowered: gust + sail too tight → efficiency drops further.
+  // 3. Overpowered: gust + sail too tight → efficiency drops sharply.
   if (windStrength > 1.0 && sailAngle < optimalSail) {
-    const overGust = windStrength - 1.0; // 0..0.2
-    const tooTight = (optimalSail - sailAngle) / 30;
-    trimEff *= Math.max(0.4, 1 - overGust * tooTight * 4);
+    const overGust = windStrength - 1.0; // 0..0.4 with new range
+    const tooTight = (optimalSail - sailAngle) / 25;
+    trimEff *= Math.max(0.25, 1 - overGust * tooTight * 6);
   }
   // 4. Underpowered: lull + sail too open → boat stalls.
   if (windStrength < 1.0 && sailAngle > optimalSail) {
-    const lull = 1.0 - windStrength; // 0..0.2
-    const tooLoose = (sailAngle - optimalSail) / 30;
-    trimEff *= Math.max(0.4, 1 - lull * tooLoose * 4);
+    const lull = 1.0 - windStrength; // 0..0.4 with new range
+    const tooLoose = (sailAngle - optimalSail) / 25;
+    trimEff *= Math.max(0.25, 1 - lull * tooLoose * 6);
   }
 
-  return Math.max(0, Math.min(1, headingEff * trimEff * windStrength));
+  // Wind enters speed super-linearly so gusts and lulls are obvious.
+  const windPower = Math.pow(windStrength, 1.6);
+  return Math.max(0, Math.min(1, headingEff * trimEff * windPower));
 }
 
 export function SailingGame() {
