@@ -710,36 +710,40 @@ function drawWindField(
     }
   }
 
-  // 3. Optional gust pulse layer when windStrength > 1.05.
+  // 3. Optional gust pulse layer when windStrength > 1.05 — confined to band.
   if (s.windStrength > 1.05) {
     const gustT = Math.min(1, (s.windStrength - 1.05) / 0.15);
     const gustAlpha = 0.15 + gustT * 0.3;
-    ctx.strokeStyle = `oklch(0.4 0.07 230 / ${gustAlpha})`;
     ctx.lineWidth = 1.6;
     const gustLanes = 3;
     const gScrollSpeed = scrollSpeed * 1.4;
-    const gScroll = (s.windPhase * gScrollSpeed) % 200;
+    const gScroll = (s.windPhase * gScrollSpeed) % bandHeight;
     for (let i = 0; i < gustLanes; i++) {
       const seed = i * 31 + 5;
-      const baseX = w * (0.2 + rand(seed) * 0.6);
+      const baseX = w * (0.15 + rand(seed) * 0.7);
       const phase = rand(seed + 3) * Math.PI * 2;
-      const startY = -40 + ((rand(seed + 7) * h * 0.4) + gScroll) % (h * 1.2) - h * 0.2;
-      const endY = startY + h * 0.55;
-      ctx.beginPath();
-      let first = true;
+      const startY = -20 + ((rand(seed + 7) * bandHeight + gScroll) % (bandHeight + 60)) - 30;
+      const endY = Math.min(yEnd, startY + bandHeight * 0.7);
+      let prevX2: number | null = null;
+      let prevY2 = startY;
       for (let y = startY; y <= endY; y += segH) {
         const xx =
           baseX +
           Math.sin(y * 0.014 + phase) * (amplitude + 4) +
           Math.sin(y * 0.05 + phase * 1.3) * 4;
-        if (first) {
-          ctx.moveTo(xx, y);
-          first = false;
-        } else {
-          ctx.lineTo(xx, y);
+        if (prevX2 !== null) {
+          const segA = gustAlpha * fadeFor((prevY2 + y) / 2);
+          if (segA > 0.02) {
+            ctx.strokeStyle = `oklch(0.4 0.07 230 / ${segA})`;
+            ctx.beginPath();
+            ctx.moveTo(prevX2, prevY2);
+            ctx.lineTo(xx, y);
+            ctx.stroke();
+          }
         }
+        prevX2 = xx;
+        prevY2 = y;
       }
-      ctx.stroke();
     }
   }
 
