@@ -119,6 +119,19 @@ export function SailingGame() {
     };
     window.addEventListener("keydown", onKeyDown);
     window.addEventListener("keyup", onKeyUp);
+    canvas.addEventListener("keydown", onKeyDown);
+    canvas.addEventListener("keyup", onKeyUp);
+
+    // Make canvas focusable and grab focus so arrow keys reach the iframe.
+    canvas.tabIndex = 0;
+    canvas.style.outline = "none";
+    const tryFocus = () => {
+      canvas.focus();
+      if (document.activeElement === canvas) setNeedsFocus(false);
+    };
+    tryFocus();
+    canvas.addEventListener("pointerdown", tryFocus);
+    canvas.addEventListener("focus", () => setNeedsFocus(false));
 
     let raf = 0;
     let last = performance.now();
