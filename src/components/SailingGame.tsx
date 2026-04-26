@@ -1,111 +1,88 @@
 import { useEffect, useRef, useState } from "react";
-import {
-  computeHeel,
-  computeSpeed,
-  normalize360,
-} from "@/lib/sailing/physics";
-import type { FeedbackLevel } from "@/lib/sailing/types";
 
-// World units: pixels. Boat speed 100 -> 120 px/s.
-const SPEED_TO_PXPS = 1.2;
-const TURN_RATE = 70; // deg/sec when arrow held
-const TRIM_RATE = 55; // deg/sec
-const FINISH_RADIUS = 40;
+// World setup:
+// - Wind blows downward (from top to bottom). Wind direction = +y (90° in canvas coords).
+// - Boat starts facing right (0°), already on a beam reach.
+// - Point B is to the right of point A on the same horizontal line.
+// - Optimal sail angle for a beam reach ≈ 45°.
 
-// Wind direction = the compass direction the wind is blowing TOWARD, in degrees
-// (0 = wind blowing toward +x / right, 90 = toward +y / down on screen).
-// Boat heading uses the same convention.
+const TURN_RATE = 60; // deg/sec
+const TRIM_RATE = 60; // deg/sec
+const MAX_SPEED_PXPS = 160;
+const FINISH_RADIUS = 36;
+const OPTIMAL_SAIL = 45; // for a beam reach with wind from abeam
 
 interface GameState {
   boat: { x: number; y: number };
-  heading: number; // degrees, direction boat is moving
-  sailAngle: number; // 0..90 (eased)
-  windAngle: number; // direction wind blows TOWARD
-  windTargetAngle: number;
-  windStrength: number; // 0.6..1.4
-  windTargetStrength: number;
-  speed: number;
-  heel: number;
+  heading: number; // degrees, 0 = facing right (+x)
+  sailAngle: number; // 0 (centered) .. 90 (fully eased)
+  speed: number; // 0..1 normalized
   start: { x: number; y: number };
   finish: { x: number; y: number };
-  elapsed: number;
-  speedSum: number;
-  speedSamples: number;
-  optimalTime: number;
+  wake: Array<{ x: number; y: number; t: number }>;
   finished: boolean;
-  finalScore: number | null;
-}
-
-interface HudState {
-  speed: number;
-  sailAngle: number;
-  optimalSail: number;
-  heel: number;
-  message: string;
-  level: FeedbackLevel;
-  elapsed: number;
-  avgSpeed: number;
-  optimalPct: number;
 }
 
 function createInitialState(width: number, height: number): GameState {
-  const start = { x: width * 0.15, y: height * 0.7 };
-  const finish = { x: width * 0.85, y: height * 0.25 };
+  const y = height / 2;
+  const start = { x: width * 0.12, y };
+  const finish = { x: width * 0.88, y };
   return {
     boat: { ...start },
-    heading: 0, // east
-    sailAngle: 45,
-    windAngle: 180, // wind blowing toward the left (so beam reach when going N or S)
-    windTargetAngle: 180,
-    windStrength: 1.0,
-    windTargetStrength: 1.0,
+    heading: 0,
+    sailAngle: OPTIMAL_SAIL,
     speed: 0,
-    heel: 0,
     start,
     finish,
-    elapsed: 0,
-    speedSum: 0,
-    speedSamples: 0,
-    optimalTime: 0,
+    wake: [],
     finished: false,
-    finalScore: null,
   };
 }
 
-function levelColor(level: FeedbackLevel): string {
-  if (level === "good") return "oklch(0.72 0.18 145)";
-  if (level === "warn") return "oklch(0.78 0.16 85)";
-  return "oklch(0.62 0.22 25)";
+// Wind blows downward → wind direction = 90° (in canvas: +y).
+// Heading 0° = boat moving right. Angle of heading relative to wind direction:
+//   beam reach when heading is perpendicular to wind, i.e. heading = 0° or 180°.
+// We compute "off-beam" deviation from horizontal.
+function computeSpeed(heading: number, sailAngle: number): number {
+  // Distance from horizontal beam reach (heading 0 facing right is ideal).
+  // Allow either direction along x as beam reach but prefer +x (toward B).
+  const h = ((heading % 360) + 360) % 360;
+  // Deviation from 0° (pointing right)
+  let offBeam = Math.min(h, 360 - h); // 0..180
+  // If sailing left (toward 180°), strongly penalize because B is to the right.
+  if (offBeam > 90) offBeam = 90 + (offBeam - 90) * 2;
+
+  // Beam reach factor: 1.0 at 0°, drops to 0 by ~70° off.
+  const beamFactor = Math.max(0, 1 - offBeam / 70);
+
+  // No-go: if pointing toward the wind source (heading near 270° = up = into wind),
+  // beamFactor already drops to 0. Going downwind (heading near 90°) also penalized.
+
+  // Trim: optimal sail ≈ 45° on a beam reach.
+  const trimError = Math.abs(sailAngle - OPTIMAL_SAIL);
+  const trimFactor = Math.max(0, 1 - trimError / 40);
+
+  return beamFactor * trimFactor;
 }
 
 export function SailingGame() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const stateRef = useRef<GameState | null>(null);
   const keysRef = useRef<Set<string>>(new Set());
-  const lastShiftRef = useRef<number>(0);
-  const [hud, setHud] = useState<HudState>({
-    speed: 0,
-    sailAngle: 45,
-    optimalSail: 45,
-    heel: 0,
-    message: "Use arrow keys to sail",
-    level: "good",
-    elapsed: 0,
-    avgSpeed: 0,
-    optimalPct: 0,
-  });
-  const [, forceTick] = useState(0);
+  const [finished, setFinished] = useState(false);
 
   const resetGame = () => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    stateRef.current = createInitialState(canvas.width / dpr(), canvas.height / dpr());
-    forceTick((n) => n + 1);
+    stateRef.current = createInitialState(window.innerWidth, window.innerHeight);
+    setFinished(false);
   };
 
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
+
+    const dpr = () => Math.min(2, window.devicePixelRatio || 1);
 
     const resize = () => {
       const ratio = dpr();
@@ -141,7 +118,6 @@ export function SailingGame() {
 
     let raf = 0;
     let last = performance.now();
-    let hudAccum = 0;
 
     const loop = (now: number) => {
       const dt = Math.min(0.05, (now - last) / 1000);
@@ -152,31 +128,16 @@ export function SailingGame() {
       const h = window.innerHeight;
 
       if (!s.finished) {
-        // --- Wind drift / shifts ---
-        lastShiftRef.current += dt;
-        if (lastShiftRef.current > 6 + Math.random() * 6) {
-          lastShiftRef.current = 0;
-          s.windTargetAngle = normalize360(
-            s.windAngle + (Math.random() * 40 - 20),
-          );
-          s.windTargetStrength = 0.7 + Math.random() * 0.7;
-        }
-        // smooth toward target
-        const angDelta = shortestAngle(s.windAngle, s.windTargetAngle);
-        s.windAngle = normalize360(s.windAngle + angDelta * Math.min(1, dt * 0.5));
-        s.windStrength += (s.windTargetStrength - s.windStrength) * Math.min(1, dt * 0.5);
-
-        // --- Controls ---
-        // Up = head up (orzar) = turn boat closer to where wind is FROM.
-        // Wind is FROM = windAngle + 180.
-        const windFrom = normalize360(s.windAngle + 180);
+        // Wind blows down. "Head up (orzar)" turns boat toward the wind source
+        // (which is up). When facing right (heading 0), turning toward wind = turning
+        // upward = decreasing y direction = heading rotates toward 270°.
+        // We treat: ArrowUp → heading -= rate (rotates counter-clockwise toward up).
+        // ArrowDown → heading += rate (rotates clockwise toward down/downwind).
         if (keysRef.current.has("ArrowUp")) {
-          const delta = shortestAngle(s.heading, windFrom);
-          s.heading = normalize360(s.heading + Math.sign(delta) * TURN_RATE * dt);
+          s.heading -= TURN_RATE * dt;
         }
         if (keysRef.current.has("ArrowDown")) {
-          const delta = shortestAngle(s.heading, windFrom);
-          s.heading = normalize360(s.heading - Math.sign(delta) * TURN_RATE * dt);
+          s.heading += TURN_RATE * dt;
         }
         if (keysRef.current.has("ArrowLeft")) {
           s.sailAngle = Math.max(0, s.sailAngle - TRIM_RATE * dt);
@@ -185,66 +146,38 @@ export function SailingGame() {
           s.sailAngle = Math.min(90, s.sailAngle + TRIM_RATE * dt);
         }
 
-        // --- Speed ---
-        // angleToWind defined as 0 when sailing dead downwind, 180 when into wind.
-        // i.e. angle between heading and windAngle (the direction wind blows toward).
-        const angleToWind = 180 - angleBetween(s.heading, s.windAngle);
-        const result = computeSpeed(angleToWind, s.sailAngle, s.windStrength);
-        s.speed = s.speed + (result.speed - s.speed) * Math.min(1, dt * 3);
-        s.heel = computeHeel(angleToWind, s.sailAngle, s.windStrength);
+        // Speed
+        const target = computeSpeed(s.heading, s.sailAngle);
+        s.speed += (target - s.speed) * Math.min(1, dt * 3);
 
-        // --- Move ---
+        // Move
         const rad = (s.heading * Math.PI) / 180;
-        s.boat.x += Math.cos(rad) * s.speed * SPEED_TO_PXPS * dt;
-        s.boat.y += Math.sin(rad) * s.speed * SPEED_TO_PXPS * dt;
+        const v = s.speed * MAX_SPEED_PXPS;
+        s.boat.x += Math.cos(rad) * v * dt;
+        s.boat.y += Math.sin(rad) * v * dt;
 
-        // Keep boat in view
+        // Wake
+        if (s.speed > 0.05) {
+          s.wake.push({ x: s.boat.x, y: s.boat.y, t: 0 });
+        }
+        const wakeLifetime = 0.4 + s.speed * 1.6; // longer when faster
+        for (const p of s.wake) p.t += dt;
+        s.wake = s.wake.filter((p) => p.t < wakeLifetime);
+
+        // Keep in view (just clamp gently)
         s.boat.x = Math.max(20, Math.min(w - 20, s.boat.x));
         s.boat.y = Math.max(20, Math.min(h - 20, s.boat.y));
 
-        // --- Stats ---
-        s.elapsed += dt;
-        s.speedSum += s.speed;
-        s.speedSamples += 1;
-        if (result.isOptimalBeamReach) s.optimalTime += dt;
-
-        // --- Finish ---
+        // Finish
         const dx = s.boat.x - s.finish.x;
         const dy = s.boat.y - s.finish.y;
         if (Math.hypot(dx, dy) < FINISH_RADIUS) {
           s.finished = true;
-          const avg = s.speedSamples > 0 ? s.speedSum / s.speedSamples : 0;
-          const optimalPct = s.elapsed > 0 ? (s.optimalTime / s.elapsed) * 100 : 0;
-          const timeBonus = Math.max(0, 20 - s.elapsed * 0.1);
-          s.finalScore = Math.min(
-            100,
-            avg * 0.6 + optimalPct * 0.4 + timeBonus,
-          );
-        }
-
-        // --- HUD throttled ---
-        hudAccum += dt;
-        if (hudAccum > 0.1) {
-          hudAccum = 0;
-          const avg = s.speedSamples > 0 ? s.speedSum / s.speedSamples : 0;
-          const optimalPct = s.elapsed > 0 ? (s.optimalTime / s.elapsed) * 100 : 0;
-          setHud({
-            speed: s.speed,
-            sailAngle: s.sailAngle,
-            optimalSail: result.optimalSail,
-            heel: s.heel,
-            message: result.feedback.message,
-            level: result.feedback.level,
-            elapsed: s.elapsed,
-            avgSpeed: avg,
-            optimalPct,
-          });
+          setFinished(true);
         }
       }
 
-      // --- Render ---
-      draw(ctx, w, h, s, hud.level);
-
+      draw(ctx, w, h, s);
       raf = requestAnimationFrame(loop);
     };
     raf = requestAnimationFrame(loop);
@@ -255,126 +188,27 @@ export function SailingGame() {
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("keyup", onKeyUp);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-
-  const s = stateRef.current;
 
   return (
     <div className="relative h-screen w-screen overflow-hidden bg-[oklch(0.92_0.04_220)]">
       <canvas ref={canvasRef} className="absolute inset-0" />
 
-      {/* HUD */}
-      <div className="pointer-events-none absolute inset-0 flex flex-col">
-        {/* Top bar */}
-        <div className="flex items-start justify-between p-4">
-          <div className="rounded-lg bg-background/80 px-4 py-3 shadow-md backdrop-blur">
-            <div className="flex items-center gap-6 text-sm">
-              <Stat label="Speed" value={`${Math.round(hud.speed)}`} />
-              <Stat label="Sail" value={`${Math.round(hud.sailAngle)}°`} />
-              <Stat label="Optimal" value={`${Math.round(hud.optimalSail)}°`} />
-              <Stat label="Time" value={formatTime(hud.elapsed)} />
-              <Stat label="Avg" value={`${Math.round(hud.avgSpeed)}`} />
-              <Stat label="Beam %" value={`${Math.round(hud.optimalPct)}%`} />
-            </div>
-          </div>
-          <div
-            className="rounded-lg px-4 py-3 text-sm font-medium text-white shadow-md"
-            style={{ background: levelColor(hud.level) }}
-          >
-            {hud.message}
-          </div>
-        </div>
-
-        {/* Bottom controls hint */}
-        <div className="mt-auto flex justify-center p-4">
-          <div className="rounded-lg bg-background/80 px-4 py-2 text-xs text-foreground/70 shadow-md backdrop-blur">
-            ↑ head up (orzar) &nbsp;·&nbsp; ↓ bear away (arribar) &nbsp;·&nbsp;
-            ← trim in (cazar) &nbsp;·&nbsp; → ease out (amollar)
-          </div>
-        </div>
-      </div>
-
-      {/* Heel warning */}
-      {hud.heel > 0.5 && !s?.finished && (
-        <div className="pointer-events-none absolute left-1/2 top-20 -translate-x-1/2 rounded-md bg-[oklch(0.62_0.22_25)] px-3 py-1 text-sm font-semibold text-white shadow-lg">
-          ⚠ Heeling — ease the sail!
-        </div>
-      )}
-
-      {/* Finish screen */}
-      {s?.finished && (
-        <div className="absolute inset-0 flex items-center justify-center bg-background/60 backdrop-blur-sm">
-          <div className="pointer-events-auto w-[420px] max-w-[90%] rounded-2xl bg-background p-8 shadow-xl">
-            <h2 className="mb-2 text-2xl font-bold">You reached point B!</h2>
-            <p className="mb-6 text-sm text-foreground/60">
-              Here's how you sailed:
-            </p>
-            <div className="space-y-2 text-sm">
-              <Row label="Final score" value={`${Math.round(s.finalScore ?? 0)} / 100`} />
-              <Row label="Time" value={formatTime(s.elapsed)} />
-              <Row label="Average speed" value={`${Math.round(hud.avgSpeed)}`} />
-              <Row label="Time on beam reach" value={`${Math.round(hud.optimalPct)}%`} />
-            </div>
+      {finished && (
+        <div className="absolute inset-0 flex items-center justify-center bg-background/50 backdrop-blur-sm">
+          <div className="rounded-2xl bg-background p-8 shadow-xl">
+            <h2 className="mb-4 text-xl font-semibold">You reached B</h2>
             <button
               onClick={resetGame}
-              className="mt-6 w-full rounded-lg bg-primary py-3 text-sm font-semibold text-primary-foreground transition hover:opacity-90"
+              className="rounded-lg bg-primary px-6 py-2 text-sm font-medium text-primary-foreground transition hover:opacity-90"
             >
               Sail again
             </button>
           </div>
         </div>
       )}
-
-      {/* Touch device notice */}
-      <div className="pointer-events-none absolute bottom-2 right-2 text-[10px] text-foreground/40 md:hidden">
-        Keyboard required
-      </div>
     </div>
   );
-}
-
-function Stat({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="flex flex-col">
-      <span className="text-[10px] uppercase tracking-wide text-foreground/50">
-        {label}
-      </span>
-      <span className="font-mono text-base font-semibold tabular-nums">{value}</span>
-    </div>
-  );
-}
-
-function Row({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="flex justify-between border-b border-foreground/10 py-1">
-      <span className="text-foreground/60">{label}</span>
-      <span className="font-mono font-semibold">{value}</span>
-    </div>
-  );
-}
-
-function formatTime(s: number) {
-  const m = Math.floor(s / 60);
-  const sec = Math.floor(s % 60);
-  return `${m}:${sec.toString().padStart(2, "0")}`;
-}
-
-function dpr() {
-  return Math.min(2, window.devicePixelRatio || 1);
-}
-
-// Signed shortest angular delta from a -> b in degrees, in [-180, 180]
-function shortestAngle(a: number, b: number): number {
-  let d = (b - a) % 360;
-  if (d > 180) d -= 360;
-  if (d < -180) d += 360;
-  return d;
-}
-
-// Unsigned angle between two compass directions, 0..180
-function angleBetween(a: number, b: number): number {
-  return Math.abs(shortestAngle(a, b));
 }
 
 // ===== Drawing =====
@@ -384,50 +218,46 @@ function draw(
   w: number,
   h: number,
   s: GameState,
-  level: FeedbackLevel,
 ) {
-  // Water background gradient
-  const grad = ctx.createLinearGradient(0, 0, 0, h);
-  grad.addColorStop(0, "oklch(0.88 0.05 220)");
-  grad.addColorStop(1, "oklch(0.78 0.07 230)");
-  ctx.fillStyle = grad;
+  // Water background
+  ctx.fillStyle = "oklch(0.88 0.05 220)";
   ctx.fillRect(0, 0, w, h);
 
-  // Subtle water dots (parallax)
-  ctx.fillStyle = "oklch(0.96 0.02 220 / 0.4)";
-  const offset = (s.elapsed * 20) % 40;
-  for (let x = -40; x < w + 40; x += 40) {
-    for (let y = -40; y < h + 40; y += 40) {
-      const px = x + ((y / 40) % 2 === 0 ? 20 : 0);
+  // Subtle dot grid
+  ctx.fillStyle = "oklch(0.96 0.02 220 / 0.5)";
+  const step = 36;
+  for (let x = step / 2; x < w; x += step) {
+    for (let y = step / 2; y < h; y += step) {
       ctx.beginPath();
-      ctx.arc(px - offset, y, 1.5, 0, Math.PI * 2);
+      ctx.arc(x, y, 1.2, 0, Math.PI * 2);
       ctx.fill();
     }
   }
 
-  // Start marker A
-  drawMarker(ctx, s.start.x, s.start.y, "oklch(0.7 0.15 145)", "A");
-
-  // Finish marker B (pulsing)
-  const pulse = 1 + Math.sin(s.elapsed * 3) * 0.1;
+  // Faint horizontal guide line A → B
   ctx.save();
-  ctx.translate(s.finish.x, s.finish.y);
-  ctx.scale(pulse, pulse);
+  ctx.strokeStyle = "oklch(0.5 0.05 220 / 0.3)";
+  ctx.lineWidth = 1.5;
+  ctx.setLineDash([6, 8]);
   ctx.beginPath();
-  ctx.arc(0, 0, FINISH_RADIUS, 0, Math.PI * 2);
-  ctx.strokeStyle = "oklch(0.55 0.2 25)";
-  ctx.lineWidth = 3;
-  ctx.setLineDash([8, 6]);
+  ctx.moveTo(s.start.x, s.start.y);
+  ctx.lineTo(s.finish.x, s.finish.y);
   ctx.stroke();
   ctx.setLineDash([]);
   ctx.restore();
+
+  // Wind arrow (top center, pointing down)
+  drawWindArrow(ctx, w / 2, 50);
+
+  // Markers A and B
+  drawMarker(ctx, s.start.x, s.start.y, "oklch(0.7 0.15 145)", "A");
   drawMarker(ctx, s.finish.x, s.finish.y, "oklch(0.55 0.2 25)", "B");
 
-  // Wind arrow (large, top-center)
-  drawWindArrow(ctx, w / 2, 80, s.windAngle, s.windStrength);
+  // Wake (behind boat)
+  drawWake(ctx, s);
 
   // Boat
-  drawBoat(ctx, s, level);
+  drawBoat(ctx, s);
 }
 
 function drawMarker(
@@ -438,110 +268,120 @@ function drawMarker(
   label: string,
 ) {
   ctx.beginPath();
-  ctx.arc(x, y, 10, 0, Math.PI * 2);
+  ctx.arc(x, y, 12, 0, Math.PI * 2);
   ctx.fillStyle = color;
   ctx.fill();
   ctx.fillStyle = "white";
-  ctx.font = "bold 12px ui-sans-serif, system-ui";
+  ctx.font = "bold 13px ui-sans-serif, system-ui";
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   ctx.fillText(label, x, y);
 }
 
-function drawWindArrow(
-  ctx: CanvasRenderingContext2D,
-  cx: number,
-  cy: number,
-  windAngle: number,
-  strength: number,
-) {
-  const len = 60 + strength * 40;
+function drawWindArrow(ctx: CanvasRenderingContext2D, cx: number, cy: number) {
   ctx.save();
   ctx.translate(cx, cy);
-  ctx.rotate((windAngle * Math.PI) / 180);
-  ctx.globalAlpha = 0.7;
-  ctx.strokeStyle = "oklch(0.35 0.05 240)";
-  ctx.fillStyle = "oklch(0.35 0.05 240)";
-  ctx.lineWidth = 6;
+  ctx.strokeStyle = "oklch(0.35 0.05 240 / 0.75)";
+  ctx.fillStyle = "oklch(0.35 0.05 240 / 0.75)";
+  ctx.lineWidth = 5;
   ctx.lineCap = "round";
+  // shaft (vertical, pointing down)
   ctx.beginPath();
-  ctx.moveTo(-len / 2, 0);
-  ctx.lineTo(len / 2 - 10, 0);
+  ctx.moveTo(0, -30);
+  ctx.lineTo(0, 22);
   ctx.stroke();
-  // Arrow head
+  // head
   ctx.beginPath();
-  ctx.moveTo(len / 2, 0);
-  ctx.lineTo(len / 2 - 18, -12);
-  ctx.lineTo(len / 2 - 18, 12);
+  ctx.moveTo(0, 34);
+  ctx.lineTo(-12, 18);
+  ctx.lineTo(12, 18);
   ctx.closePath();
   ctx.fill();
-  ctx.globalAlpha = 1;
-  // Label
-  ctx.rotate((-windAngle * Math.PI) / 180);
-  ctx.fillStyle = "oklch(0.35 0.05 240)";
+  // small label
+  ctx.fillStyle = "oklch(0.35 0.05 240 / 0.7)";
   ctx.font = "11px ui-sans-serif, system-ui";
   ctx.textAlign = "center";
-  ctx.fillText(`WIND · ${strength.toFixed(1)}x`, 0, -len / 2 - 8);
+  ctx.fillText("WIND", 0, -38);
   ctx.restore();
 }
 
-function drawBoat(
-  ctx: CanvasRenderingContext2D,
-  s: GameState,
-  level: FeedbackLevel,
-) {
+function drawWake(ctx: CanvasRenderingContext2D, s: GameState) {
+  if (s.wake.length < 2) return;
+  ctx.save();
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  for (let i = 1; i < s.wake.length; i++) {
+    const p = s.wake[i];
+    const prev = s.wake[i - 1];
+    const lifetime = 0.4 + s.speed * 1.6;
+    const alpha = Math.max(0, 1 - p.t / lifetime) * 0.6;
+    ctx.strokeStyle = `oklch(0.98 0.01 220 / ${alpha})`;
+    ctx.lineWidth = 4 * (1 - p.t / lifetime);
+    ctx.beginPath();
+    ctx.moveTo(prev.x, prev.y);
+    ctx.lineTo(p.x, p.y);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function drawBoat(ctx: CanvasRenderingContext2D, s: GameState) {
   ctx.save();
   ctx.translate(s.boat.x, s.boat.y);
   ctx.rotate((s.heading * Math.PI) / 180);
 
-  // Heel shadow
-  if (s.heel > 0.05) {
-    ctx.save();
-    // shadow leans perpendicular to heading, away from wind side
-    const heelOffset = s.heel * 14;
-    ctx.translate(0, heelOffset);
-    ctx.fillStyle = "oklch(0.2 0.03 240 / 0.25)";
-    drawHullPath(ctx);
-    ctx.fill();
-    ctx.restore();
-  }
-
-  // Hull (teardrop: pointed bow at +x, wider stern at -x)
-  drawHullPath(ctx);
+  // Hull
+  ctx.beginPath();
+  ctx.moveTo(28, 0);
+  ctx.bezierCurveTo(22, -11, 0, -13, -18, -11);
+  ctx.quadraticCurveTo(-26, 0, -18, 11);
+  ctx.bezierCurveTo(0, 13, 22, 11, 28, 0);
+  ctx.closePath();
   ctx.fillStyle = "oklch(0.97 0.01 80)";
   ctx.fill();
-  ctx.lineWidth = 3;
-  ctx.strokeStyle = levelColor(level);
+  ctx.strokeStyle = "oklch(0.35 0.05 240)";
+  ctx.lineWidth = 2.5;
   ctx.stroke();
 
   // Deck stripe
   ctx.beginPath();
   ctx.moveTo(-18, 0);
-  ctx.lineTo(20, 0);
+  ctx.lineTo(22, 0);
   ctx.strokeStyle = "oklch(0.7 0.05 80 / 0.5)";
   ctx.lineWidth = 1;
   ctx.stroke();
 
-  // Mast (center)
+  // Mast (pivot point for the sail)
   ctx.beginPath();
   ctx.arc(0, 0, 3.5, 0, Math.PI * 2);
   ctx.fillStyle = "oklch(0.3 0.02 80)";
   ctx.fill();
 
-  // Sail (single line from mast)
-  // Wind blows from windAngle+180 toward windAngle. The sail swings to the
-  // downwind side. Sign of the side is determined by which side of the boat
-  // the wind comes from.
-  const windFromBoat = normalize360(s.windAngle + 180 - s.heading);
-  const windSide = windFromBoat > 180 ? 1 : -1; // which side the sail swings to
-  // Sail orientation relative to boat centerline (along +x axis):
-  // sailAngle 0 -> centered (along boat), 90 -> perpendicular.
-  // Sail extends from mast toward stern side, swung off to the leeward side.
-  const sailLen = 36;
+  // Sail — single line pivoting from mast.
+  // Wind blows downward (+y in world). The sail swings to the leeward side.
+  // In boat-local coords, "down (world +y)" rotates by -heading.
+  // Compute leeward direction in local coords:
+  const headRad = (s.heading * Math.PI) / 180;
+  // World wind vector = (0, 1). Transform into boat-local frame (rotate by -heading):
+  const localWindY = Math.cos(headRad) * 1 + Math.sin(headRad) * 0; // = cos(h)
+  // localWindY > 0 means wind hits the boat from the +y local side → sail blows toward -y? Actually wind pushes sail in the wind's direction; sail extends downwind.
+  // We want sail to extend roughly opposite the wind-from direction, on the leeward side.
+  // Simpler: sail extends backward (-x in local) and swings to one side based on which side wind hits.
+  // localWindX = wind component along boat's forward axis (after rotating world (0,1) by -heading):
+  //   localX = cos(-h)*0 - sin(-h)*1 = sin(h)
+  //   localY = sin(-h)*0 + cos(-h)*1 = cos(h)
+  const lwx = Math.sin(headRad);
+  const lwy = Math.cos(headRad);
+  // Side of boat receiving wind: sign of lwy (perpendicular to forward axis).
+  // Sail swings to opposite side (leeward).
+  const side = lwy >= 0 ? -1 : 1;
+  void lwx;
+
+  const sailLen = 38;
   const sa = (s.sailAngle * Math.PI) / 180;
-  // base direction: from mast toward stern is -x; rotate it by sailAngle toward leeward
+  // Sail base pointing backward (-x), swung outward by sailAngle to the leeward side.
   const sx = -Math.cos(sa) * sailLen;
-  const sy = windSide * Math.sin(sa) * sailLen;
+  const sy = side * Math.sin(sa) * sailLen;
   ctx.beginPath();
   ctx.moveTo(0, 0);
   ctx.lineTo(sx, sy);
@@ -551,14 +391,4 @@ function drawBoat(
   ctx.stroke();
 
   ctx.restore();
-}
-
-function drawHullPath(ctx: CanvasRenderingContext2D) {
-  // Teardrop pointing along +x. Bow at (24,0), stern at (-20, ±10ish).
-  ctx.beginPath();
-  ctx.moveTo(26, 0);
-  ctx.bezierCurveTo(20, -10, 0, -12, -18, -10);
-  ctx.quadraticCurveTo(-24, 0, -18, 10);
-  ctx.bezierCurveTo(0, 12, 20, 10, 26, 0);
-  ctx.closePath();
 }
