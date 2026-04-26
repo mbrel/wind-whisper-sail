@@ -282,8 +282,8 @@ function draw(
   drawWindArrow(ctx, w / 2, 50);
 
   // Markers A and B
-  drawMarker(ctx, s.start.x, s.start.y, "oklch(0.7 0.15 145)", "A");
-  drawMarker(ctx, s.finish.x, s.finish.y, "oklch(0.55 0.2 25)", "B");
+  drawMarker(ctx, s.start.x, s.start.y, "oklch(0.18 0.01 240)", "A");
+  drawMarker(ctx, s.finish.x, s.finish.y, "oklch(0.18 0.01 240)", "B");
 
   // Wake (behind boat)
   drawWake(ctx, s);
