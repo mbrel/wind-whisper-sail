@@ -73,46 +73,61 @@ function computeSpeed(
   sailAngle: number,
   windStrength: number,
 ): number {
-  // intoWind: 0 = downwind (wind from behind), 180 = into the wind.
-  const intoWind = 180 - angleToWind(heading);
+  // `a` = angle measured FROM the into-wind direction.
+  //   0   = pointing straight into the wind (no-go)
+  //   90  = beam reach
+  //   180 = sailing dead downwind (empopada)
+  const a = 180 - angleToWind(heading);
 
-  // 1. Heading efficiency — peaks at beam reach (90°), zero in no-go zone.
-  let headingEff: number;
-  if (intoWind < 40) {
-    headingEff = 0; // no-go
-  } else if (intoWind < 90) {
-    headingEff = (intoWind - 40) / 50; // close-hauled → beam: 0..1
-  } else if (intoWind < 135) {
-    headingEff = 1.0 - ((intoWind - 90) / 45) * 0.15; // beam → broad: 1.0..0.85
+  // 1. Point-of-sail efficiency curve (per the design spec).
+  //    Never zero — even in irons the boat keeps a small drift.
+  let pointOfSailFactor: number;
+  if (a < 45) {
+    // No-go: 0.1 → 0.3
+    pointOfSailFactor = 0.1 + (a / 45) * 0.2;
+  } else if (a < 90) {
+    // Close-hauled → beam reach: 0.5 → 1.0
+    pointOfSailFactor = 0.5 + ((a - 45) / 45) * 0.5;
+  } else if (a < 135) {
+    // Beam → broad reach: 1.0 → 0.9
+    pointOfSailFactor = 1.0 - ((a - 90) / 45) * 0.1;
   } else {
-    headingEff = 0.85 - ((intoWind - 135) / 45) * 0.25; // broad → downwind: 0.85..0.6
+    // Broad → empopada: 0.9 → 0.7
+    pointOfSailFactor = 0.9 - ((a - 135) / 45) * 0.2;
   }
 
   // 2. Optimal sail per point of sail (~half the angle off the wind),
-  //    further eased in stronger wind. The player must chase this.
-  const baseOptimal = Math.max(8, Math.min(80, intoWind * 0.5));
+  //    further eased in stronger wind. Forgiving tolerance — small mistrim
+  //    barely matters; only large errors visibly slow the boat.
+  const baseOptimal = Math.max(8, Math.min(80, a * 0.5));
   const optimalSail = baseOptimal + (windStrength - 1.0) * 25;
-
-  // Tighter tolerance — mistrim now bites sooner.
   const trimError = Math.abs(sailAngle - optimalSail);
-  let trimEff = Math.max(0, 1 - trimError / 25);
+  let trimEff = Math.max(0.5, 1 - trimError / 45);
 
-  // 3. Overpowered: gust + sail too tight → efficiency drops sharply.
+  // 3. Overpowered: gust + sail too tight → soft penalty (floor 0.55).
   if (windStrength > 1.0 && sailAngle < optimalSail) {
-    const overGust = windStrength - 1.0; // 0..0.4 with new range
-    const tooTight = (optimalSail - sailAngle) / 25;
-    trimEff *= Math.max(0.25, 1 - overGust * tooTight * 6);
+    const overGust = windStrength - 1.0;
+    const tooTight = (optimalSail - sailAngle) / 45;
+    trimEff *= Math.max(0.55, 1 - overGust * tooTight * 3);
   }
-  // 4. Underpowered: lull + sail too open → boat stalls.
+  // 4. Underpowered: lull + sail too open → soft penalty (floor 0.55).
   if (windStrength < 1.0 && sailAngle > optimalSail) {
-    const lull = 1.0 - windStrength; // 0..0.4 with new range
-    const tooLoose = (sailAngle - optimalSail) / 25;
-    trimEff *= Math.max(0.25, 1 - lull * tooLoose * 6);
+    const lull = 1.0 - windStrength;
+    const tooLoose = (sailAngle - optimalSail) / 45;
+    trimEff *= Math.max(0.55, 1 - lull * tooLoose * 3);
   }
 
   // Wind enters speed super-linearly so gusts and lulls are obvious.
   const windPower = Math.pow(windStrength, 1.6);
-  return Math.max(0, Math.min(1, headingEff * trimEff * windPower));
+  let speed = pointOfSailFactor * trimEff * windPower;
+
+  // Minimum speed floor: outside the no-go zone the boat must always feel
+  // like it's sailing, regardless of trim or lulls.
+  if (a >= 45) {
+    speed = Math.max(0.3, speed);
+  }
+
+  return Math.max(0, Math.min(1, speed));
 }
 
 export function SailingGame() {
