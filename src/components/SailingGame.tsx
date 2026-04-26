@@ -428,12 +428,22 @@ function drawMarker(
   ctx.fillText(label, x, y);
 }
 
-function drawWindArrow(ctx: CanvasRenderingContext2D, cx: number, cy: number) {
+function drawWindArrow(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  strength: number,
+) {
+  // Map strength (~0.8..1.2) to a 0..1 intensity for visuals.
+  const t = Math.max(0, Math.min(1, (strength - 0.8) / 0.4));
+  const alpha = 0.55 + t * 0.4; // 0.55..0.95
+  const lw = 3 + t * 4; // 3..7
+
   ctx.save();
   ctx.translate(cx, cy);
-  ctx.strokeStyle = "oklch(0.35 0.05 240 / 0.75)";
-  ctx.fillStyle = "oklch(0.35 0.05 240 / 0.75)";
-  ctx.lineWidth = 5;
+  ctx.strokeStyle = `oklch(0.35 0.05 240 / ${alpha})`;
+  ctx.fillStyle = `oklch(0.35 0.05 240 / ${alpha})`;
+  ctx.lineWidth = lw;
   ctx.lineCap = "round";
   // shaft (vertical, pointing down)
   ctx.beginPath();
@@ -447,8 +457,21 @@ function drawWindArrow(ctx: CanvasRenderingContext2D, cx: number, cy: number) {
   ctx.lineTo(12, 18);
   ctx.closePath();
   ctx.fill();
+
+  // Gust streaks: short vertical lines on either side, length pulses with strength.
+  const streakLen = 6 + t * 14;
+  const streakAlpha = 0.25 + t * 0.45;
+  ctx.strokeStyle = `oklch(0.35 0.05 240 / ${streakAlpha})`;
+  ctx.lineWidth = 1.5;
+  for (const off of [-16, -22, 16, 22]) {
+    ctx.beginPath();
+    ctx.moveTo(off, -10);
+    ctx.lineTo(off, -10 + streakLen);
+    ctx.stroke();
+  }
+
   // small label
-  ctx.fillStyle = "oklch(0.35 0.05 240 / 0.7)";
+  ctx.fillStyle = `oklch(0.35 0.05 240 / ${alpha * 0.85})`;
   ctx.font = "11px ui-sans-serif, system-ui";
   ctx.textAlign = "center";
   ctx.fillText("WIND", 0, -38);
