@@ -459,16 +459,76 @@ function drawMarker(
   y: number,
   color: string,
   label: string,
+  radius: number = 12,
 ) {
   ctx.beginPath();
-  ctx.arc(x, y, 12, 0, Math.PI * 2);
+  ctx.arc(x, y, radius, 0, Math.PI * 2);
   ctx.fillStyle = color;
   ctx.fill();
   ctx.fillStyle = "white";
-  ctx.font = "bold 13px ui-sans-serif, system-ui";
+  ctx.font = `bold ${Math.round(radius * 1.05)}px ui-sans-serif, system-ui`;
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   ctx.fillText(label, x, y);
+}
+
+function drawCoast(ctx: CanvasRenderingContext2D, w: number, h: number) {
+  ctx.save();
+  ctx.fillStyle = "oklch(0.85 0.06 80)";
+  ctx.strokeStyle = "oklch(0.72 0.07 75 / 0.6)";
+  ctx.lineWidth = 1.5;
+
+  // Top-left bay corner
+  ctx.beginPath();
+  ctx.moveTo(0, 0);
+  ctx.lineTo(w * 0.08, 0);
+  ctx.bezierCurveTo(
+    w * 0.07, h * 0.05,
+    w * 0.04, h * 0.1,
+    w * 0.05, h * 0.15,
+  );
+  ctx.bezierCurveTo(
+    w * 0.03, h * 0.16,
+    w * 0.01, h * 0.12,
+    0, h * 0.1,
+  );
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  // Bottom-left larger curved shore
+  ctx.beginPath();
+  ctx.moveTo(0, h);
+  ctx.lineTo(0, h * 0.82);
+  ctx.bezierCurveTo(
+    w * 0.02, h * 0.86,
+    w * 0.05, h * 0.88,
+    w * 0.06, h * 0.92,
+  );
+  ctx.bezierCurveTo(
+    w * 0.05, h * 0.96,
+    w * 0.03, h * 0.98,
+    w * 0.04, h,
+  );
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  // Bottom-right small peninsula
+  ctx.beginPath();
+  ctx.moveTo(w, h);
+  ctx.lineTo(w, h * 0.9);
+  ctx.bezierCurveTo(
+    w * 0.97, h * 0.93,
+    w * 0.96, h * 0.96,
+    w * 0.97, h * 0.99,
+  );
+  ctx.lineTo(w * 0.95, h);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.restore();
 }
 
 function drawWindArrow(
