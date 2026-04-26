@@ -27,45 +27,33 @@ export function computeSpeed(
   sailAngle: number,
   windStrength: number,
 ): SpeedResult {
-  // Point-of-sail base curve. Peak at 90° (beam reach).
-  // No-go zone when sailing into the wind (angleToWind > ~135 means bow into wind).
-  let pointOfSailFactor: number;
+  // Smooth point-of-sail curve. Peak at 90° (beam reach), floor 0.2 (never stalls).
   const intoWind = 180 - angleToWind; // 0 = head-to-wind, 180 = dead downwind
-  if (intoWind < 45) {
-    // No-go zone, sharp dropoff
-    pointOfSailFactor = Math.max(0, intoWind / 45) * 0.15;
-  } else if (intoWind <= 90) {
-    // Close-hauled to beam reach: ramp up
-    pointOfSailFactor = 0.4 + ((intoWind - 45) / 45) * 0.6; // 0.4 -> 1.0
-  } else if (intoWind <= 135) {
-    // Beam reach to broad reach: stay strong
-    pointOfSailFactor = 1.0 - ((intoWind - 90) / 45) * 0.15; // 1.0 -> 0.85
-  } else {
-    // Running downwind: gentle drop
-    pointOfSailFactor = 0.85 - ((intoWind - 135) / 45) * 0.25; // 0.85 -> 0.6
-  }
+  const pointOfSailFactor =
+    0.2 + 0.8 * Math.sin((intoWind * Math.PI) / 180);
 
   // Optimal sail angle: roughly half the angle off the wind.
   const optimalSail = Math.max(5, Math.min(85, intoWind / 2));
   const trimError = Math.abs(sailAngle - optimalSail);
-  const trimFactor = Math.max(0.2, 1 - trimError / 35);
+  // Forgiving trim: 40% floor, wider tolerance.
+  const trimFactor = Math.max(0.4, Math.min(1, 1 - trimError / 50));
 
   const speed = Math.max(
     0,
     Math.min(100, pointOfSailFactor * trimFactor * windStrength * 100),
   );
 
-  // Feedback
+  // Feedback — re-thresholded for the new curve.
   let message = "Good trim";
   let level: SpeedResult["feedback"]["level"] = "good";
 
-  if (intoWind < 40) {
+  if (intoWind < 30) {
     message = "Too close to wind";
     level = "bad";
-  } else if (trimError > 25) {
+  } else if (trimError > 35) {
     message = sailAngle < optimalSail ? "Sail too tight" : "Sail too loose";
     level = "bad";
-  } else if (trimError > 12) {
+  } else if (trimError > 18) {
     message = sailAngle < optimalSail ? "Trim a bit looser" : "Trim a bit tighter";
     level = "warn";
   } else if (intoWind >= 80 && intoWind <= 100) {
@@ -77,7 +65,7 @@ export function computeSpeed(
   }
 
   const isOptimalBeamReach =
-    intoWind >= 75 && intoWind <= 105 && trimError <= 15;
+    intoWind >= 75 && intoWind <= 105 && trimError <= 18;
 
   return {
     speed,
