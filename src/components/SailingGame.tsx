@@ -245,21 +245,7 @@ export function SailingGame() {
         const target = computeSpeed(s.heading, s.sailAngle, s.windStrength);
         s.speed += (target - s.speed) * Math.min(1, dt * 5);
 
-        // Stability wobble: when overpowered with bad trim, the boat heading
-        // gets visibly pushed around (luffing / heeling cue without text).
-        const intoWindNow = 180 - angleToWind(s.heading);
-        const baseOptNow = Math.max(8, Math.min(80, intoWindNow * 0.5));
-        const optNow = baseOptNow + (s.windStrength - 1.0) * 25;
-        const trimErrNow = Math.abs(s.sailAngle - optNow);
-        const overpowered = s.windStrength > 1.05 && trimErrNow > 12;
-        if (overpowered) {
-          const wobble =
-            (s.windStrength - 1.0) *
-            Math.min(1, trimErrNow / 30) *
-            Math.sin(s.windPhase * 6.5) *
-            6; // up to ±6°/sec
-          s.heading += wobble * dt;
-        }
+        // (Stability wobble removed — spec excludes turbulence/luffing.)
 
         // Move
         const rad = (s.heading * Math.PI) / 180;
