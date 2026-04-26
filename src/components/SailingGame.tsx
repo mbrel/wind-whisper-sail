@@ -93,23 +93,26 @@ function computeSpeed(
   const baseOptimal = Math.max(8, Math.min(80, intoWind * 0.5));
   const optimalSail = baseOptimal + (windStrength - 1.0) * 25;
 
+  // Tighter tolerance — mistrim now bites sooner.
   const trimError = Math.abs(sailAngle - optimalSail);
-  let trimEff = Math.max(0, 1 - trimError / 35);
+  let trimEff = Math.max(0, 1 - trimError / 25);
 
-  // 3. Overpowered: gust + sail too tight → efficiency drops further.
+  // 3. Overpowered: gust + sail too tight → efficiency drops sharply.
   if (windStrength > 1.0 && sailAngle < optimalSail) {
-    const overGust = windStrength - 1.0; // 0..0.2
-    const tooTight = (optimalSail - sailAngle) / 30;
-    trimEff *= Math.max(0.4, 1 - overGust * tooTight * 4);
+    const overGust = windStrength - 1.0; // 0..0.4 with new range
+    const tooTight = (optimalSail - sailAngle) / 25;
+    trimEff *= Math.max(0.25, 1 - overGust * tooTight * 6);
   }
   // 4. Underpowered: lull + sail too open → boat stalls.
   if (windStrength < 1.0 && sailAngle > optimalSail) {
-    const lull = 1.0 - windStrength; // 0..0.2
-    const tooLoose = (sailAngle - optimalSail) / 30;
-    trimEff *= Math.max(0.4, 1 - lull * tooLoose * 4);
+    const lull = 1.0 - windStrength; // 0..0.4 with new range
+    const tooLoose = (sailAngle - optimalSail) / 25;
+    trimEff *= Math.max(0.25, 1 - lull * tooLoose * 6);
   }
 
-  return Math.max(0, Math.min(1, headingEff * trimEff * windStrength));
+  // Wind enters speed super-linearly so gusts and lulls are obvious.
+  const windPower = Math.pow(windStrength, 1.6);
+  return Math.max(0, Math.min(1, headingEff * trimEff * windPower));
 }
 
 export function SailingGame() {
@@ -156,26 +159,37 @@ export function SailingGame() {
       ) {
         e.preventDefault();
         keysRef.current.add(e.key);
+        setNeedsFocus(false);
       }
     };
     const onKeyUp = (e: KeyboardEvent) => {
       keysRef.current.delete(e.key);
     };
+    // Listen on document so the events fire regardless of which element in the
+    // iframe currently has focus.
+    document.addEventListener("keydown", onKeyDown);
+    document.addEventListener("keyup", onKeyUp);
     window.addEventListener("keydown", onKeyDown);
     window.addEventListener("keyup", onKeyUp);
-    canvas.addEventListener("keydown", onKeyDown);
-    canvas.addEventListener("keyup", onKeyUp);
 
     // Make canvas focusable and grab focus so arrow keys reach the iframe.
     canvas.tabIndex = 0;
     canvas.style.outline = "none";
     const tryFocus = () => {
-      canvas.focus();
+      try {
+        window.focus();
+        canvas.focus();
+      } catch {
+        // ignore — the iframe may not be focusable yet
+      }
       if (document.activeElement === canvas) setNeedsFocus(false);
     };
     tryFocus();
-    canvas.addEventListener("pointerdown", tryFocus);
-    canvas.addEventListener("focus", () => setNeedsFocus(false));
+    const focusTimer = window.setTimeout(tryFocus, 200);
+    const onPointerDown = () => tryFocus();
+    canvas.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("focus", tryFocus);
+    document.addEventListener("visibilitychange", tryFocus);
 
     let raf = 0;
     let last = performance.now();
@@ -213,16 +227,33 @@ export function SailingGame() {
         if (keysRef.current.has("ArrowDown")) rudderTarget = 15;
         s.rudderAngle += (rudderTarget - s.rudderAngle) * Math.min(1, dt * 8);
 
-        // Wind gusts: smooth deterministic oscillation, ~0.8..1.2.
+        // Wind gusts: smooth deterministic oscillation, ~0.6..1.4 (wider range,
+        // a bit faster so gusts and lulls are unmistakable).
         s.windPhase += dt;
         const gust =
-          0.14 * Math.sin(s.windPhase * 0.45) +
-          0.06 * Math.sin(s.windPhase * 1.1 + 1.3);
-        s.windStrength = 1.0 + gust;
+          0.28 * Math.sin(s.windPhase * 0.55) +
+          0.12 * Math.sin(s.windPhase * 1.3 + 1.3);
+        s.windStrength = Math.max(0.55, Math.min(1.45, 1.0 + gust));
 
-        // Speed
+        // Speed (faster smoothing so gusts register quickly)
         const target = computeSpeed(s.heading, s.sailAngle, s.windStrength);
-        s.speed += (target - s.speed) * Math.min(1, dt * 3);
+        s.speed += (target - s.speed) * Math.min(1, dt * 5);
+
+        // Stability wobble: when overpowered with bad trim, the boat heading
+        // gets visibly pushed around (luffing / heeling cue without text).
+        const intoWindNow = 180 - angleOffWind(s.heading);
+        const baseOptNow = Math.max(8, Math.min(80, intoWindNow * 0.5));
+        const optNow = baseOptNow + (s.windStrength - 1.0) * 25;
+        const trimErrNow = Math.abs(s.sailAngle - optNow);
+        const overpowered = s.windStrength > 1.05 && trimErrNow > 12;
+        if (overpowered) {
+          const wobble =
+            (s.windStrength - 1.0) *
+            Math.min(1, trimErrNow / 30) *
+            Math.sin(s.windPhase * 6.5) *
+            6; // up to ±6°/sec
+          s.heading += wobble * dt;
+        }
 
         // Move
         const rad = (s.heading * Math.PI) / 180;
@@ -230,11 +261,11 @@ export function SailingGame() {
         s.boat.x += Math.cos(rad) * v * dt;
         s.boat.y += Math.sin(rad) * v * dt;
 
-        // Wake
+        // Wake — length and width now also scale with wind strength.
         if (s.speed > 0.05) {
           s.wake.push({ x: s.boat.x, y: s.boat.y, t: 0 });
         }
-        const wakeLifetime = 0.3 + s.speed * 2.4; // longer when faster
+        const wakeLifetime = 0.3 + s.speed * 2.4 * s.windStrength;
         for (const p of s.wake) p.t += dt;
         s.wake = s.wake.filter((p) => p.t < wakeLifetime);
 
@@ -264,9 +295,15 @@ export function SailingGame() {
 
     return () => {
       cancelAnimationFrame(raf);
+      window.clearTimeout(focusTimer);
       window.removeEventListener("resize", resize);
+      document.removeEventListener("keydown", onKeyDown);
+      document.removeEventListener("keyup", onKeyUp);
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("keyup", onKeyUp);
+      window.removeEventListener("focus", tryFocus);
+      document.removeEventListener("visibilitychange", tryFocus);
+      canvas.removeEventListener("pointerdown", onPointerDown);
     };
   }, []);
 
@@ -312,11 +349,15 @@ function draw(
   ctx.fillStyle = "oklch(0.88 0.05 220)";
   ctx.fillRect(0, 0, w, h);
 
+  // Flowing wind streams covering the whole water surface (drawn before
+  // dot grid / coast so they read as part of the water itself).
+  drawWindField(ctx, w, h, s);
+
   // Coastline (flat sand shapes hugging the edges, no overlap with circuit)
   drawCoast(ctx, w, h);
 
   // Subtle dot grid
-  ctx.fillStyle = "oklch(0.96 0.02 220 / 0.5)";
+  ctx.fillStyle = "oklch(0.96 0.02 220 / 0.35)";
   const step = 36;
   for (let x = step / 2; x < w; x += step) {
     for (let y = step / 2; y < h; y += step) {
@@ -325,9 +366,6 @@ function draw(
       ctx.fill();
     }
   }
-
-  // Flowing wind streams (replaces the old top-screen arrow)
-  drawWindField(ctx, w, h, s);
 
   // Faint dashed guide path through all waypoints in order
   ctx.save();
@@ -569,26 +607,26 @@ function drawWindField(
   h: number,
   s: GameState,
 ) {
-  // Normalize wind 0.8..1.2 → 0..1 for visual intensity.
-  const t = Math.max(0, Math.min(1, (s.windStrength - 0.8) / 0.4));
+  // Normalize wind 0.55..1.45 → 0..1 for visual intensity.
+  const t = Math.max(0, Math.min(1, (s.windStrength - 0.55) / 0.9));
 
-  const lineCount = Math.round(8 + t * 10); // 8..18 lanes
-  const lineWidth = 0.6 + t * 1.6;
-  const alpha = 0.10 + t * 0.22;
-  const scrollSpeed = 40 + s.windStrength * 90; // px/sec
-  const scroll = (s.windPhase * scrollSpeed) % 80;
-  const amplitude = 14;
+  const lineCount = Math.round(10 + t * 10); // 10..20 lanes
+  const lineWidth = 0.9 + t * 1.6;
+  const alpha = 0.18 + t * 0.24; // 0.18..0.42 — clearly visible
+  const scrollSpeed = 60 + s.windStrength * 110; // px/sec
+  const scroll = (s.windPhase * scrollSpeed) % 200;
+  const amplitude = 22;
 
   ctx.save();
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
-  ctx.strokeStyle = `oklch(0.45 0.06 230 / ${alpha})`;
+  ctx.strokeStyle = `oklch(0.42 0.06 230 / ${alpha})`;
   ctx.lineWidth = lineWidth;
 
   // Sample the curve as a polyline with steps small enough for smoothness.
-  const segH = 14;
-  const yStart = -40;
-  const yEnd = h + 40;
+  const segH = 12;
+  const yStart = -60;
+  const yEnd = h + 60;
 
   // Helper: deterministic pseudo-random in [0,1) from an integer seed.
   const rand = (n: number) => {
@@ -605,21 +643,23 @@ function drawWindField(
     lanes.push({
       x: baseX + jitter,
       phase: rand(i + 9) * Math.PI * 2,
-      ampScale: 0.6 + rand(i + 17) * 0.6, // 0.6..1.2
+      ampScale: 0.7 + rand(i + 17) * 0.6, // 0.7..1.3
     });
   }
 
   // Sample x(y) for a lane, with vertical scrolling baked in via -scroll offset.
+  // Combines a long slow wave with a faster ripple for an organic flow that
+  // meanders across the entire canvas height.
   const sampleX = (lane: (typeof lanes)[number], y: number) => {
     const yy = y + scroll;
     return (
       lane.x +
-      Math.sin(yy * 0.012 + lane.phase) * amplitude * lane.ampScale +
-      Math.sin(yy * 0.04 + lane.phase * 1.7) * 3 * lane.ampScale
+      Math.sin(yy * 0.008 + lane.phase) * amplitude * lane.ampScale +
+      Math.sin(yy * 0.03 + lane.phase * 1.7) * 5 * lane.ampScale
     );
   };
 
-  // 1. Draw curves
+  // 1. Draw curves spanning the full screen height.
   for (const lane of lanes) {
     ctx.beginPath();
     ctx.moveTo(sampleX(lane, yStart), yStart);
@@ -629,12 +669,12 @@ function drawWindField(
     ctx.stroke();
   }
 
-  // 2. Chevron arrowheads scrolling down each lane (every ~140px).
-  const chevronAlpha = Math.min(0.85, alpha + 0.18);
-  ctx.strokeStyle = `oklch(0.4 0.06 230 / ${chevronAlpha})`;
-  ctx.lineWidth = Math.max(1, lineWidth);
-  const chevSpacing = 150;
-  // Use scroll to make chevrons travel downward over time.
+  // 2. Chevron arrowheads scrolling down each lane — denser so multiple
+  //    chevrons appear in every lane top-to-bottom.
+  const chevronAlpha = Math.min(0.9, alpha + 0.3);
+  ctx.strokeStyle = `oklch(0.38 0.07 230 / ${chevronAlpha})`;
+  ctx.lineWidth = Math.max(1.2, lineWidth);
+  const chevSpacing = 90;
   const chevOffset = (s.windPhase * scrollSpeed) % chevSpacing;
   for (const lane of lanes) {
     for (

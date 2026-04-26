@@ -1,70 +1,58 @@
-## Flowing wind streams replacing the static arrow
+## Fixes for the sailing game
 
-Single change inside `src/components/SailingGame.tsx`. Replaces the small top-of-screen wind arrow with full-canvas, continuously animated, curved wind streams. Wake/sail/compass all stay as-is.
+Three problems reported:
 
-### 1. New helper `drawWindField(ctx, w, h, s)`
+1. **Wind lines only render near the top of the screen.**
+2. **Arrow keys do nothing.**
+3. **Wind gusts don't visibly affect boat speed or stability.**
 
-Called from `draw()` BEFORE the dot grid (so streams sit just above the water but below everything else — coast, waypoints, wake, boat). The existing `drawWindArrow` call is removed.
+Below is the diagnosis and the fix for each.
 
-Signature: takes canvas size and the full game state (so it can read `s.windStrength` and `s.windPhase`, which we already update each frame).
+---
 
-### 2. Stream layout
+### 1. Wind lines clustered at top
 
-A fixed grid of stream "lanes" arranged across the screen, each lane scrolling its own curve downward (wind blows ↓). To make the field feel organic and not like a regular grid:
+**Cause.** In `drawWindField` the polyline curves are correctly stepped down the full canvas, but the *amplitude* and *spacing* are set up so that lanes are only ±~14 px wide and very faint (alpha 0.10–0.32). Combined with the water tint and the boat/compass drawn on top, the curves fade into the background everywhere except where they happen to clear the dot grid. The chevron arrowheads — which are what really makes the wind readable — are spaced every 150 px starting from a fixed `chevOffset`, so on a 696 px tall viewport you only get 4–5 chevrons per lane and they often align in the upper half.
 
-- Number of lanes scales with `windStrength`:
-  - Base 12 lanes at wind 1.0, mapped to 8–18 across the 0.8–1.2 range.
-- Lanes are distributed across the width with a slight pseudo-random horizontal jitter derived from the lane index (deterministic, no `Math.random()` per frame).
-- Each lane has its own phase offset so curves don't all undulate in sync.
+**Fix.**
+- Increase base alpha (curves: 0.18–0.42; chevrons: 0.45–0.85) so they read clearly against water.
+- Increase amplitude (14 → 22) and add a second slower wave so the curves clearly meander across the whole canvas.
+- Tighten chevron spacing (150 → 90 px) so multiple chevrons appear in every lane top‑to‑bottom.
+- Render `drawWindField` earlier (right after the water fill) so dot grid and waypoints sit on top — but keep alpha high enough that wind reads through them.
+- Verify the y‑range covers `-40 → h + 40` (already correct) and confirm visually after the alpha boost.
 
-### 3. Per-lane curve
+---
 
-Each lane is a vertical Bezier-like polyline drawn from `y = -40` to `y = h + 40` (so it bleeds off both edges and the loop is invisible). The horizontal offset along the lane is a sine wave, giving a soft S-curve:
+### 2. Arrow keys do nothing
 
-```ts
-x(y) = laneX + Math.sin((y * 0.012) + lane.phase + s.windPhase * speedFactor) * amplitude
-```
+**Cause.** Keys are wired up with both a `window` listener and a `canvas` listener, and the canvas auto‑focuses on mount. Inside the Lovable preview iframe, `canvas.focus()` runs before the iframe itself has focus, so `document.activeElement` never equals the canvas and arrow events get swallowed by the parent page (page scroll). The "Click to play" hint is shown but pressing keys still goes nowhere because the `keydown` handler only `preventDefault`s when the canvas has focus chain — and the `window` handler is attached to the *iframe's* window, which never receives the events until the user clicks.
 
-- `amplitude ≈ 14 px` (subtle waviness).
-- `speedFactor` is driven by `windStrength` — stronger wind makes the curves visibly scroll downward faster. We achieve scrolling by adding `s.windPhase * speedFactor` into the sine argument so existing wave humps drift downward over time.
+There is also a subtle bug: the `useEffect` cleanup removes the `window` listeners but not the `canvas` listeners, and `tryFocus` runs once synchronously (often before the iframe is focusable), so the user is stuck unless they click.
 
-To make scrolling actually move the visual humps along the curve, we offset the y-sample by `(s.windPhase * scrollSpeed) % 60` and draw the curve as a polyline of ~24 segments.
+**Fix.**
+- Make the outer `<div>` itself focusable (`tabIndex={0}`) and attach key listeners to `document` (not just `window`) so keystrokes land regardless of which element inside the iframe has focus.
+- On `pointerdown` anywhere in the game container, focus the container and clear `needsFocus`.
+- Re‑run `tryFocus()` once after a short timeout and again on `window` focus/visibilitychange so the canvas grabs focus when the iframe finally gets it.
+- Make the "Click to play" overlay more prominent (centered card) so the user knows the click is required, and dismiss it as soon as any arrow key actually fires.
+- Clean up all listeners in the effect's teardown.
 
-`scrollSpeed`: `40 + windStrength * 90` px/sec equivalent. (Stronger gust → faster scroll.)
+---
 
-### 4. Per-lane stroke style (intensity feedback)
+### 3. Wind doesn't visibly affect speed or stability
 
-Map `windStrength` (0.8..1.2) to a normalized `t = (windStrength - 0.8) / 0.4` (0..1):
+**Cause.** The speed model multiplies by `windStrength` which only varies 0.8–1.2 (±20%), then smooths the result with `dt * 3` (≈0.3 s lag), so a gust takes a full second to register and only changes speed by ~20%. The wake length scales with speed (`0.3 + speed * 2.4`) which similarly changes only modestly. Trim mismatch is also forgiving (`trimError / 35` → up to ~35° before efficiency hits zero), so a gust + bad trim never feels punishing.
 
-- `lineWidth = 0.6 + t * 1.6` (thinner in lulls, thicker in gusts)
-- `alpha = 0.10 + t * 0.22` (more transparent in lulls)
-- `strokeStyle = oklch(0.45 0.06 230 / alpha)` — cool blue-grey, blending into the water.
+**Fix.**
+- Widen the gust range: `windStrength` becomes ~0.6–1.4 with a slightly faster oscillation, so gusts and lulls are unmistakable.
+- Make `windStrength` enter speed quadratically (`windStrength ** 1.5`) so a gust accelerates the boat noticeably and a lull stalls it.
+- Tighten trim tolerance (`trimError / 25`) and raise the over/underpowered penalties so a mistrimmed sail in a gust drops efficiency by 50–70 %.
+- Speed‑smoothing constant raised (`dt * 5`) so the response to gusts is felt within ~0.2 s but still smooth.
+- **Visual stability cue:** when `headingEff * trimEff < 0.5` while `windStrength > 1.05`, add a small wobble to the boat heading (±3° low‑frequency noise) so the player *sees* the boat being pushed around when overpowered.
+- Wake length and width now also scale directly with `windStrength` (not just `speed`) so a gust visibly stretches the wake; sail belly already scales with wind — keep it but exaggerate slightly.
 
-`lineCap = "round"`, `lineJoin = "round"`.
+---
 
-### 5. Arrowheads along the curves
+### Files touched
+- `src/components/SailingGame.tsx` — single file; updates to `computeSpeed`, the game loop (gust range, smoothing, wobble), the keyboard/focus wiring, and `drawWindField` (alpha, amplitude, chevron density, render order).
 
-Every ~140 px along each curve, draw a tiny chevron pointing downward and tangent to the curve at that point. Two short strokes from the chevron point: `(-3, -5)` and `(+3, -5)` rotated to match the local tangent. Same color/alpha as the curve.
-
-The arrowhead positions also scroll downward over time (offset by the same `s.windPhase * scrollSpeed`) so the chevrons clearly travel with the wind. This is the single most effective cue for "the wind is blowing this way and at this speed".
-
-### 6. Gust pulse layer (optional but cheap)
-
-Layer 3 extra "gust streak" polylines that only appear when `windStrength > 1.05`, with opacity ramping in linearly between 1.05 and 1.2. These are slightly thicker (lineWidth 1.6), more saturated, and shorter (only span 60% of the screen height) — they read as a passing gust front when wind spikes, then fade away in lulls. Pure visual gravy; no logic interaction.
-
-### 7. Cleanup
-
-- Delete the old `drawWindArrow` function and its call site.
-- The "WIND" text label goes away with it — the streams are self-explanatory and a label would violate the "no text" preference established in the gust mechanic memory.
-
-### Why this works
-
-- **Direction**: every chevron and curve points down. Unmistakable.
-- **Strength**: density (lane count), thickness, opacity, and scroll speed all scale with `windStrength` simultaneously — multiple redundant cues so even peripheral vision picks up gusts.
-- **Gusts**: the optional pulse layer + faster scroll + denser lines + brighter chevrons all spike together when `windStrength` momentarily crosses ~1.1, giving a clear "a gust just hit" moment.
-
-### Out of scope
-
-- No state changes (`windStrength`/`windPhase` already exist and update).
-- No physics changes, no compass/sail/wake changes.
-- No text labels.
+No new dependencies, no API changes, no new mechanics or text. The player still sees only boat + wind + waypoints.
