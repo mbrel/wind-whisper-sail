@@ -534,6 +534,10 @@ function drawCompass(ctx: CanvasRenderingContext2D, s: GameState) {
 
   ctx.save();
   ctx.translate(cx, cy);
+  // Boat-relative compass: rotate the entire compass with the boat heading so
+  // wedges, ticks, labels, and the active highlight stay attached to the bow.
+  // The wind field (drawn earlier) stays world-fixed.
+  ctx.rotate((s.heading * Math.PI) / 180);
 
   // Wedges. Angles in canvas coords: 0 = +x (right), PI/2 = +y (down = wind dir).
   // Wind comes from top, so "toward wind" = -y = -PI/2 (top).
