@@ -607,26 +607,26 @@ function drawWindField(
   h: number,
   s: GameState,
 ) {
-  // Normalize wind 0.8..1.2 → 0..1 for visual intensity.
-  const t = Math.max(0, Math.min(1, (s.windStrength - 0.8) / 0.4));
+  // Normalize wind 0.55..1.45 → 0..1 for visual intensity.
+  const t = Math.max(0, Math.min(1, (s.windStrength - 0.55) / 0.9));
 
-  const lineCount = Math.round(8 + t * 10); // 8..18 lanes
-  const lineWidth = 0.6 + t * 1.6;
-  const alpha = 0.10 + t * 0.22;
-  const scrollSpeed = 40 + s.windStrength * 90; // px/sec
-  const scroll = (s.windPhase * scrollSpeed) % 80;
-  const amplitude = 14;
+  const lineCount = Math.round(10 + t * 10); // 10..20 lanes
+  const lineWidth = 0.9 + t * 1.6;
+  const alpha = 0.18 + t * 0.24; // 0.18..0.42 — clearly visible
+  const scrollSpeed = 60 + s.windStrength * 110; // px/sec
+  const scroll = (s.windPhase * scrollSpeed) % 200;
+  const amplitude = 22;
 
   ctx.save();
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
-  ctx.strokeStyle = `oklch(0.45 0.06 230 / ${alpha})`;
+  ctx.strokeStyle = `oklch(0.42 0.06 230 / ${alpha})`;
   ctx.lineWidth = lineWidth;
 
   // Sample the curve as a polyline with steps small enough for smoothness.
-  const segH = 14;
-  const yStart = -40;
-  const yEnd = h + 40;
+  const segH = 12;
+  const yStart = -60;
+  const yEnd = h + 60;
 
   // Helper: deterministic pseudo-random in [0,1) from an integer seed.
   const rand = (n: number) => {
@@ -643,21 +643,23 @@ function drawWindField(
     lanes.push({
       x: baseX + jitter,
       phase: rand(i + 9) * Math.PI * 2,
-      ampScale: 0.6 + rand(i + 17) * 0.6, // 0.6..1.2
+      ampScale: 0.7 + rand(i + 17) * 0.6, // 0.7..1.3
     });
   }
 
   // Sample x(y) for a lane, with vertical scrolling baked in via -scroll offset.
+  // Combines a long slow wave with a faster ripple for an organic flow that
+  // meanders across the entire canvas height.
   const sampleX = (lane: (typeof lanes)[number], y: number) => {
     const yy = y + scroll;
     return (
       lane.x +
-      Math.sin(yy * 0.012 + lane.phase) * amplitude * lane.ampScale +
-      Math.sin(yy * 0.04 + lane.phase * 1.7) * 3 * lane.ampScale
+      Math.sin(yy * 0.008 + lane.phase) * amplitude * lane.ampScale +
+      Math.sin(yy * 0.03 + lane.phase * 1.7) * 5 * lane.ampScale
     );
   };
 
-  // 1. Draw curves
+  // 1. Draw curves spanning the full screen height.
   for (const lane of lanes) {
     ctx.beginPath();
     ctx.moveTo(sampleX(lane, yStart), yStart);
@@ -667,12 +669,12 @@ function drawWindField(
     ctx.stroke();
   }
 
-  // 2. Chevron arrowheads scrolling down each lane (every ~140px).
-  const chevronAlpha = Math.min(0.85, alpha + 0.18);
-  ctx.strokeStyle = `oklch(0.4 0.06 230 / ${chevronAlpha})`;
-  ctx.lineWidth = Math.max(1, lineWidth);
-  const chevSpacing = 150;
-  // Use scroll to make chevrons travel downward over time.
+  // 2. Chevron arrowheads scrolling down each lane — denser so multiple
+  //    chevrons appear in every lane top-to-bottom.
+  const chevronAlpha = Math.min(0.9, alpha + 0.3);
+  ctx.strokeStyle = `oklch(0.38 0.07 230 / ${chevronAlpha})`;
+  ctx.lineWidth = Math.max(1.2, lineWidth);
+  const chevSpacing = 90;
   const chevOffset = (s.windPhase * scrollSpeed) % chevSpacing;
   for (const lane of lanes) {
     for (
