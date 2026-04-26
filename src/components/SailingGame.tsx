@@ -55,29 +55,61 @@ function createInitialState(width: number, height: number): GameState {
   };
 }
 
-// Wind blows downward → wind direction = 90° (in canvas: +y).
-// Heading 0° = boat moving right. Angle of heading relative to wind direction:
-//   beam reach when heading is perpendicular to wind, i.e. heading = 0° or 180°.
-// We compute "off-beam" deviation from horizontal.
+// Wind blows downward → wind direction vector = (0, +1).
+// angleOffWind returns the angle between the boat's heading vector and the
+// direction the wind is blowing TOWARD. 0° = sailing dead downwind (with the
+// wind). 180° = sailing straight into the wind. Beam reach = 90°.
+function angleOffWind(heading: number): number {
+  const rad = (heading * Math.PI) / 180;
+  // heading vector dotted with wind direction (0, 1) → sin(heading) (since
+  // canvas y grows down and heading 0 = +x). Actually: (cos h, sin h) · (0, 1) = sin h.
+  // Angle between them = acos(sin h).
+  const dot = Math.sin(rad);
+  return (Math.acos(Math.max(-1, Math.min(1, dot))) * 180) / Math.PI;
+}
+
 function computeSpeed(
   heading: number,
   sailAngle: number,
   windStrength: number,
 ): number {
-  const h = ((heading % 360) + 360) % 360;
-  let offBeam = Math.min(h, 360 - h); // 0..180
-  if (offBeam > 90) offBeam = 90 + (offBeam - 90) * 2;
+  // intoWind: 0 = downwind (wind from behind), 180 = into the wind.
+  const intoWind = 180 - angleOffWind(heading);
 
-  const beamFactor = Math.max(0, 1 - offBeam / 70);
+  // 1. Heading efficiency — peaks at beam reach (90°), zero in no-go zone.
+  let headingEff: number;
+  if (intoWind < 40) {
+    headingEff = 0; // no-go
+  } else if (intoWind < 90) {
+    headingEff = (intoWind - 40) / 50; // close-hauled → beam: 0..1
+  } else if (intoWind < 135) {
+    headingEff = 1.0 - ((intoWind - 90) / 45) * 0.15; // beam → broad: 1.0..0.85
+  } else {
+    headingEff = 0.85 - ((intoWind - 135) / 45) * 0.25; // broad → downwind: 0.85..0.6
+  }
 
-  // Optimal sail angle drifts with wind: stronger wind → ease out a bit.
-  // wind 0.8 → ~38°, wind 1.0 → 45°, wind 1.2 → ~52°.
-  const optimalSail = OPTIMAL_SAIL + (windStrength - 1.0) * 35;
+  // 2. Optimal sail per point of sail (~half the angle off the wind),
+  //    further eased in stronger wind. The player must chase this.
+  const baseOptimal = Math.max(8, Math.min(80, intoWind * 0.5));
+  const optimalSail = baseOptimal + (windStrength - 1.0) * 25;
+
   const trimError = Math.abs(sailAngle - optimalSail);
-  const trimFactor = Math.max(0, 1 - trimError / 40);
+  let trimEff = Math.max(0, 1 - trimError / 35);
 
-  // Wind strength scales the achievable speed (gusts → faster, lulls → slower).
-  return beamFactor * trimFactor * windStrength;
+  // 3. Overpowered: gust + sail too tight → efficiency drops further.
+  if (windStrength > 1.0 && sailAngle < optimalSail) {
+    const overGust = windStrength - 1.0; // 0..0.2
+    const tooTight = (optimalSail - sailAngle) / 30;
+    trimEff *= Math.max(0.4, 1 - overGust * tooTight * 4);
+  }
+  // 4. Underpowered: lull + sail too open → boat stalls.
+  if (windStrength < 1.0 && sailAngle > optimalSail) {
+    const lull = 1.0 - windStrength; // 0..0.2
+    const tooLoose = (sailAngle - optimalSail) / 30;
+    trimEff *= Math.max(0.4, 1 - lull * tooLoose * 4);
+  }
+
+  return Math.max(0, Math.min(1, headingEff * trimEff * windStrength));
 }
 
 export function SailingGame() {
