@@ -19,6 +19,8 @@ interface GameState {
   sailAngle: number; // 0 (centered) .. 90 (fully eased)
   rudderAngle: number; // degrees, signed; 0 = centered. Visual only.
   speed: number; // 0..1 normalized
+  windStrength: number; // ~0.8..1.2, oscillates smoothly over time
+  windPhase: number; // accumulator driving the gust oscillation
   start: { x: number; y: number };
   finish: { x: number; y: number };
   wake: Array<{ x: number; y: number; t: number }>;
@@ -35,6 +37,8 @@ function createInitialState(width: number, height: number): GameState {
     sailAngle: OPTIMAL_SAIL,
     rudderAngle: 0,
     speed: 0,
+    windStrength: 1.0,
+    windPhase: 0,
     start,
     finish,
     wake: [],
@@ -46,26 +50,25 @@ function createInitialState(width: number, height: number): GameState {
 // Heading 0° = boat moving right. Angle of heading relative to wind direction:
 //   beam reach when heading is perpendicular to wind, i.e. heading = 0° or 180°.
 // We compute "off-beam" deviation from horizontal.
-function computeSpeed(heading: number, sailAngle: number): number {
-  // Distance from horizontal beam reach (heading 0 facing right is ideal).
-  // Allow either direction along x as beam reach but prefer +x (toward B).
+function computeSpeed(
+  heading: number,
+  sailAngle: number,
+  windStrength: number,
+): number {
   const h = ((heading % 360) + 360) % 360;
-  // Deviation from 0° (pointing right)
   let offBeam = Math.min(h, 360 - h); // 0..180
-  // If sailing left (toward 180°), strongly penalize because B is to the right.
   if (offBeam > 90) offBeam = 90 + (offBeam - 90) * 2;
 
-  // Beam reach factor: 1.0 at 0°, drops to 0 by ~70° off.
   const beamFactor = Math.max(0, 1 - offBeam / 70);
 
-  // No-go: if pointing toward the wind source (heading near 270° = up = into wind),
-  // beamFactor already drops to 0. Going downwind (heading near 90°) also penalized.
-
-  // Trim: optimal sail ≈ 45° on a beam reach.
-  const trimError = Math.abs(sailAngle - OPTIMAL_SAIL);
+  // Optimal sail angle drifts with wind: stronger wind → ease out a bit.
+  // wind 0.8 → ~38°, wind 1.0 → 45°, wind 1.2 → ~52°.
+  const optimalSail = OPTIMAL_SAIL + (windStrength - 1.0) * 35;
+  const trimError = Math.abs(sailAngle - optimalSail);
   const trimFactor = Math.max(0, 1 - trimError / 40);
 
-  return beamFactor * trimFactor;
+  // Wind strength scales the achievable speed (gusts → faster, lulls → slower).
+  return beamFactor * trimFactor * windStrength;
 }
 
 export function SailingGame() {
@@ -169,8 +172,15 @@ export function SailingGame() {
         if (keysRef.current.has("ArrowDown")) rudderTarget = 15;
         s.rudderAngle += (rudderTarget - s.rudderAngle) * Math.min(1, dt * 8);
 
+        // Wind gusts: smooth deterministic oscillation, ~0.8..1.2.
+        s.windPhase += dt;
+        const gust =
+          0.14 * Math.sin(s.windPhase * 0.45) +
+          0.06 * Math.sin(s.windPhase * 1.1 + 1.3);
+        s.windStrength = 1.0 + gust;
+
         // Speed
-        const target = computeSpeed(s.heading, s.sailAngle);
+        const target = computeSpeed(s.heading, s.sailAngle, s.windStrength);
         s.speed += (target - s.speed) * Math.min(1, dt * 3);
 
         // Move
@@ -183,7 +193,7 @@ export function SailingGame() {
         if (s.speed > 0.05) {
           s.wake.push({ x: s.boat.x, y: s.boat.y, t: 0 });
         }
-        const wakeLifetime = 0.4 + s.speed * 1.6; // longer when faster
+        const wakeLifetime = 0.3 + s.speed * 2.4; // longer when faster
         for (const p of s.wake) p.t += dt;
         s.wake = s.wake.filter((p) => p.t < wakeLifetime);
 
@@ -279,7 +289,7 @@ function draw(
   ctx.restore();
 
   // Wind arrow (top center, pointing down)
-  drawWindArrow(ctx, w / 2, 50);
+  drawWindArrow(ctx, w / 2, 50, s.windStrength);
 
   // Markers A and B
   drawMarker(ctx, s.start.x, s.start.y, "oklch(0.18 0.01 240)", "A");
@@ -418,12 +428,22 @@ function drawMarker(
   ctx.fillText(label, x, y);
 }
 
-function drawWindArrow(ctx: CanvasRenderingContext2D, cx: number, cy: number) {
+function drawWindArrow(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  strength: number,
+) {
+  // Map strength (~0.8..1.2) to a 0..1 intensity for visuals.
+  const t = Math.max(0, Math.min(1, (strength - 0.8) / 0.4));
+  const alpha = 0.55 + t * 0.4; // 0.55..0.95
+  const lw = 3 + t * 4; // 3..7
+
   ctx.save();
   ctx.translate(cx, cy);
-  ctx.strokeStyle = "oklch(0.35 0.05 240 / 0.75)";
-  ctx.fillStyle = "oklch(0.35 0.05 240 / 0.75)";
-  ctx.lineWidth = 5;
+  ctx.strokeStyle = `oklch(0.35 0.05 240 / ${alpha})`;
+  ctx.fillStyle = `oklch(0.35 0.05 240 / ${alpha})`;
+  ctx.lineWidth = lw;
   ctx.lineCap = "round";
   // shaft (vertical, pointing down)
   ctx.beginPath();
@@ -437,8 +457,21 @@ function drawWindArrow(ctx: CanvasRenderingContext2D, cx: number, cy: number) {
   ctx.lineTo(12, 18);
   ctx.closePath();
   ctx.fill();
+
+  // Gust streaks: short vertical lines on either side, length pulses with strength.
+  const streakLen = 6 + t * 14;
+  const streakAlpha = 0.25 + t * 0.45;
+  ctx.strokeStyle = `oklch(0.35 0.05 240 / ${streakAlpha})`;
+  ctx.lineWidth = 1.5;
+  for (const off of [-16, -22, 16, 22]) {
+    ctx.beginPath();
+    ctx.moveTo(off, -10);
+    ctx.lineTo(off, -10 + streakLen);
+    ctx.stroke();
+  }
+
   // small label
-  ctx.fillStyle = "oklch(0.35 0.05 240 / 0.7)";
+  ctx.fillStyle = `oklch(0.35 0.05 240 / ${alpha * 0.85})`;
   ctx.font = "11px ui-sans-serif, system-ui";
   ctx.textAlign = "center";
   ctx.fillText("WIND", 0, -38);
@@ -453,7 +486,7 @@ function drawWake(ctx: CanvasRenderingContext2D, s: GameState) {
   for (let i = 1; i < s.wake.length; i++) {
     const p = s.wake[i];
     const prev = s.wake[i - 1];
-    const lifetime = 0.4 + s.speed * 1.6;
+    const lifetime = 0.3 + s.speed * 2.4;
     const alpha = Math.max(0, 1 - p.t / lifetime) * 0.6;
     ctx.strokeStyle = `oklch(0.98 0.01 220 / ${alpha})`;
     ctx.lineWidth = 4 * (1 - p.t / lifetime);
@@ -541,7 +574,7 @@ function drawBoat(ctx: CanvasRenderingContext2D, s: GameState) {
 
   // Belly: perpendicular to the boom, pushed further toward leeward (downwind).
   // Larger when sail is eased — looks like fabric inflated by wind.
-  const belly = 6 + Math.sin(sa) * 12;
+  const belly = (4 + Math.sin(sa) * 10) * (0.7 + s.windStrength * 0.5);
   const perpX = Math.sin(sa) * side;
   const perpY = Math.cos(sa) * side;
   const ctrlX = clewX / 2 + perpX * belly;
