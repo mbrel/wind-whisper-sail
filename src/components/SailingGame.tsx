@@ -520,7 +520,7 @@ type ZoneKey = "down" | "broad" | "beam" | "close" | "nogo";
 
 function pointOfSailZone(headingDeg: number): ZoneKey {
   const a = angleToWind(headingDeg);
-  if (a < 45) return "down";
+  if (a < 40) return "down";
   if (a < 80) return "broad";
   if (a <= 100) return "beam";
   if (a <= 140) return "close";
@@ -555,18 +555,18 @@ function drawCompass(ctx: CanvasRenderingContext2D, s: GameState) {
     label: string;
     mid: number;
   }> = [
-    // Empopada — 90° wide, centered on wind-toward direction
-    { key: "down", label: "Empopada", start: BOTTOM - D(45), end: BOTTOM + D(45), mid: BOTTOM },
-    // Largo — 35° wide on each side (broad reach, 45–80°)
-    { key: "broad", label: "Largo", start: BOTTOM - D(80), end: BOTTOM - D(45), mid: BOTTOM - D(62.5) },
-    { key: "broad", label: "Largo", start: BOTTOM + D(45), end: BOTTOM + D(80), mid: BOTTOM + D(62.5) },
-    // Través — 20° wide on each side (beam reach, 80–100°)
+    // Empopada — 80° wide, centered on wind-toward direction (downwind)
+    { key: "down", label: "Empopada", start: BOTTOM - D(40), end: BOTTOM + D(40), mid: BOTTOM },
+    // Largo — 40° wide on each side (40°–80°)
+    { key: "broad", label: "Largo", start: BOTTOM - D(80), end: BOTTOM - D(40), mid: BOTTOM - D(60) },
+    { key: "broad", label: "Largo", start: BOTTOM + D(40), end: BOTTOM + D(80), mid: BOTTOM + D(60) },
+    // Través — 20° wide on each side (80°–100°)
     { key: "beam", label: "Través", start: BOTTOM - D(100), end: BOTTOM - D(80), mid: BOTTOM - D(90) },
     { key: "beam", label: "Través", start: BOTTOM + D(80), end: BOTTOM + D(100), mid: BOTTOM + D(90) },
-    // Ceñida — 40° wide on each side (close reach, 100–140°)
+    // Ceñida — 40° wide on each side (100°–140°)
     { key: "close", label: "Ceñida", start: BOTTOM - D(140), end: BOTTOM - D(100), mid: BOTTOM - D(120) },
     { key: "close", label: "Ceñida", start: BOTTOM + D(100), end: BOTTOM + D(140), mid: BOTTOM + D(120) },
-    // No-go — 80° wide, centered opposite wind-toward (140–180°)
+    // No-go — 80° wide, centered opposite wind-toward (140°–180°)
     { key: "nogo", label: "No-go", start: TOP - D(40), end: TOP + D(40), mid: TOP },
   ];
 
@@ -712,7 +712,7 @@ function drawWindField(
   s: GameState,
 ) {
   // Normalize wind 0.55..1.45 → 0..1 for visual intensity.
-  const t = Math.max(0, Math.min(1, (s.windStrength - 0.55) / 0.9));
+  const t = Math.max(0, Math.min(1, (s.windStrength - 0.85) / 0.30));
 
   // Single strength knob drives every visual param. No thresholds, no curves.
   const lerp = (a: number, b: number) => a + (b - a) * t;
