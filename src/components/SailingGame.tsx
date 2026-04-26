@@ -739,8 +739,7 @@ function drawWindField(
   for (let i = 0; i < totalLanes; i++) {
     const baseX = spacing * (i + 1);
     const jitter = (rand(i + 1) - 0.5) * spacing * 0.6;
-    const fade = i < lineCount ? 1 : lastLaneFade;
-    lanes.push({ x: baseX + jitter, fade });
+    lanes.push({ x: baseX + jitter, fade: 1 });
   }
 
   ctx.save();
