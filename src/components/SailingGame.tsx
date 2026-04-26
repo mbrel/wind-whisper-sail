@@ -463,7 +463,7 @@ function drawWake(ctx: CanvasRenderingContext2D, s: GameState) {
   for (let i = 1; i < s.wake.length; i++) {
     const p = s.wake[i];
     const prev = s.wake[i - 1];
-    const lifetime = 0.4 + s.speed * 1.6;
+    const lifetime = 0.3 + s.speed * 2.4;
     const alpha = Math.max(0, 1 - p.t / lifetime) * 0.6;
     ctx.strokeStyle = `oklch(0.98 0.01 220 / ${alpha})`;
     ctx.lineWidth = 4 * (1 - p.t / lifetime);
