@@ -282,9 +282,17 @@ export function SailingGame() {
     };
     raf = requestAnimationFrame(loop);
 
+    // HUD speed readout — sampled at ~6 Hz so React doesn't re-render
+    // every animation frame just to show a number.
+    const hudInterval = window.setInterval(() => {
+      const sp = stateRef.current?.speed ?? 0;
+      setSpeedPct(Math.round(sp * 100));
+    }, 150);
+
     return () => {
       cancelAnimationFrame(raf);
       window.clearTimeout(focusTimer);
+      window.clearInterval(hudInterval);
       window.removeEventListener("resize", resize);
       document.removeEventListener("keydown", onKeyDown);
       document.removeEventListener("keyup", onKeyUp);
