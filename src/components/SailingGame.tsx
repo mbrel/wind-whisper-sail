@@ -714,66 +714,80 @@ function drawWindField(
   // Normalize wind 0.55..1.45 → 0..1 for visual intensity.
   const t = Math.max(0, Math.min(1, (s.windStrength - 0.55) / 0.9));
 
-  const lineCount = Math.round(10 + t * 10); // 10..20 lanes
-  const lineWidth = 0.9 + t * 1.6;
-  const alpha = 0.18 + t * 0.24; // 0.18..0.42 — clearly visible
-  const scrollSpeed = 60 + s.windStrength * 110; // px/sec
-  const scroll = (s.windPhase * scrollSpeed) % 200;
-  const amplitude = 22;
+  // All visual params interpolate smoothly from `t`. No thresholds.
+  const lerp = (a: number, b: number) => a + (b - a) * t;
+  const lineCountF = lerp(10, 22); // fractional → smooth density
+  const lineCount = Math.floor(lineCountF);
+  const lastLaneFade = lineCountF - lineCount; // 0..1 fade-in for the next lane
+  const totalLanes = lineCount + (lastLaneFade > 0 ? 1 : 0);
 
-  ctx.save();
-  ctx.lineCap = "round";
-  ctx.lineJoin = "round";
-  ctx.strokeStyle = `oklch(0.42 0.06 230 / ${alpha})`;
-  ctx.lineWidth = lineWidth;
+  const lineWidth = lerp(0.8, 2.4);
+  const baseAlpha = lerp(0.16, 0.46);
+  const scrollSpeed = lerp(70, 230); // px/sec — always DOWNWARD
+  const amplitude = lerp(14, 26);
+  const chevSpacing = lerp(110, 70);
 
-  // Confine wind to the top band of the screen (atmospheric strip).
+  // Top atmospheric strip (unchanged).
   const segH = 10;
   const bandHeight = Math.max(120, h * 0.22);
   const yStart = -30;
   const yEnd = bandHeight;
-  const fadeStart = bandHeight * 0.55; // begin fading to 0 here
+  const fadeStart = bandHeight * 0.55;
   const fadeFor = (y: number) =>
     y <= fadeStart ? 1 : Math.max(0, 1 - (y - fadeStart) / (bandHeight - fadeStart));
 
-  // Helper: deterministic pseudo-random in [0,1) from an integer seed.
+  // Deterministic pseudo-random: stable lane positions across frames.
   const rand = (n: number) => {
     const x = Math.sin(n * 127.1) * 43758.5453;
     return x - Math.floor(x);
   };
 
-  // Pre-compute lane definitions
-  const lanes: Array<{ x: number; phase: number; ampScale: number }> = [];
-  const spacing = w / (lineCount + 1);
-  for (let i = 0; i < lineCount; i++) {
-    const baseX = spacing * (i + 1);
-    const jitter = (rand(i + 1) - 0.5) * spacing * 0.5;
+  // Lanes are seeded by max possible count (22) so adding/removing a lane
+  // during a gust doesn't reshuffle the existing ones.
+  const MAX_LANES = 22;
+  const spacing = w / (MAX_LANES + 1);
+  const lanes: Array<{ x: number; phase: number; ampScale: number; fade: number }> = [];
+  for (let i = 0; i < totalLanes; i++) {
+    const baseX = spacing * (i + 1) + (w - spacing * (MAX_LANES + 1)) / 2;
+    const jitter = (rand(i + 1) - 0.5) * spacing * 0.6;
+    const fade = i < lineCount ? 1 : lastLaneFade;
     lanes.push({
       x: baseX + jitter,
       phase: rand(i + 9) * Math.PI * 2,
-      ampScale: 0.7 + rand(i + 17) * 0.6, // 0.7..1.3
+      ampScale: 0.7 + rand(i + 17) * 0.6,
+      fade,
     });
   }
 
-  // Sample x(y) for a lane, with vertical scrolling baked in via -scroll offset.
-  // Combines a long slow wave with a faster ripple for an organic flow that
-  // meanders across the entire canvas height.
-  const sampleX = (lane: (typeof lanes)[number], y: number) => {
-    const yy = y + scroll;
+  // Single global downward-moving offset. Subtracting it inside the wave means
+  // the pattern at fixed y matches what was previously at (y - scroll) — i.e.
+  // the wave visibly translates DOWN as time advances. NEVER reverse the sign.
+  const period = 200;
+  const scroll = (s.windPhase * scrollSpeed) % period;
+
+  // Wave shape is a function of (y, lane) only; downward motion comes purely
+  // from `(y - scroll)`. No vertical sine term, no oscillation in time.
+  const waveX = (lane: (typeof lanes)[number], y: number) => {
+    const yy = y - scroll;
     return (
       lane.x +
-      Math.sin(yy * 0.008 + lane.phase) * amplitude * lane.ampScale +
-      Math.sin(yy * 0.03 + lane.phase * 1.7) * 5 * lane.ampScale
+      Math.sin(yy * 0.012 + lane.phase) * amplitude * lane.ampScale +
+      Math.sin(yy * 0.04 + lane.phase * 1.7) * 4 * lane.ampScale
     );
   };
 
-  // 1. Draw curves within the top band, fading toward the bottom of the band.
+  ctx.save();
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+
+  // 1. Flowing curves
+  ctx.lineWidth = lineWidth;
   for (const lane of lanes) {
-    let prevX = sampleX(lane, yStart);
+    let prevX = waveX(lane, yStart);
     let prevY = yStart;
     for (let y = yStart + segH; y <= yEnd; y += segH) {
-      const x = sampleX(lane, y);
-      const segAlpha = alpha * fadeFor((prevY + y) / 2);
+      const x = waveX(lane, y);
+      const segAlpha = baseAlpha * fadeFor((prevY + y) / 2) * lane.fade;
       if (segAlpha > 0.01) {
         ctx.strokeStyle = `oklch(0.42 0.06 230 / ${segAlpha})`;
         ctx.beginPath();
@@ -786,21 +800,24 @@ function drawWindField(
     }
   }
 
-  // 2. Chevron arrowheads scrolling down each lane within the band.
+  // 2. Chevron arrowheads — march DOWN the same curve as the lines.
   ctx.lineWidth = Math.max(1.2, lineWidth);
-  const chevSpacing = 80;
   const chevOffset = (s.windPhase * scrollSpeed) % chevSpacing;
-  const baseChevAlpha = Math.min(0.9, alpha + 0.3);
+  const baseChevAlpha = Math.min(0.9, baseAlpha + 0.3);
   for (const lane of lanes) {
     for (let y = -20 + chevOffset; y < yEnd; y += chevSpacing) {
-      const fade = fadeFor(y);
+      const fade = fadeFor(y) * lane.fade;
       if (fade <= 0.05) continue;
-      const x = sampleX(lane, y);
-      const dy = 1;
-      const dx = sampleX(lane, y + 6) - sampleX(lane, y - 6);
-      const len = Math.hypot(dx, dy * 12) || 1;
+      const x = waveX(lane, y);
+      // Tangent: dx from neighboring samples, dy fixed +12 (always downward).
+      const ahead = waveX(lane, y + 6);
+      const behind = waveX(lane, y - 6);
+      const dx = ahead - behind;
+      const dy = 12;
+      const len = Math.hypot(dx, dy) || 1;
       const tx = dx / len;
-      const ty = (dy * 12) / len;
+      const ty = dy / len;
+      // Perpendicular for the wings.
       const px = -ty;
       const py = tx;
       const wing = 4;
@@ -811,43 +828,6 @@ function drawWindField(
       ctx.lineTo(x, y);
       ctx.lineTo(x - tx * back - px * wing, y - ty * back - py * wing);
       ctx.stroke();
-    }
-  }
-
-  // 3. Optional gust pulse layer when windStrength > 1.05 — confined to band.
-  if (s.windStrength > 1.05) {
-    const gustT = Math.min(1, (s.windStrength - 1.05) / 0.15);
-    const gustAlpha = 0.15 + gustT * 0.3;
-    ctx.lineWidth = 1.6;
-    const gustLanes = 3;
-    const gScrollSpeed = scrollSpeed * 1.4;
-    const gScroll = (s.windPhase * gScrollSpeed) % bandHeight;
-    for (let i = 0; i < gustLanes; i++) {
-      const seed = i * 31 + 5;
-      const baseX = w * (0.15 + rand(seed) * 0.7);
-      const phase = rand(seed + 3) * Math.PI * 2;
-      const startY = -20 + ((rand(seed + 7) * bandHeight + gScroll) % (bandHeight + 60)) - 30;
-      const endY = Math.min(yEnd, startY + bandHeight * 0.7);
-      let prevX2: number | null = null;
-      let prevY2 = startY;
-      for (let y = startY; y <= endY; y += segH) {
-        const xx =
-          baseX +
-          Math.sin(y * 0.014 + phase) * (amplitude + 4) +
-          Math.sin(y * 0.05 + phase * 1.3) * 4;
-        if (prevX2 !== null) {
-          const segA = gustAlpha * fadeFor((prevY2 + y) / 2);
-          if (segA > 0.02) {
-            ctx.strokeStyle = `oklch(0.4 0.07 230 / ${segA})`;
-            ctx.beginPath();
-            ctx.moveTo(prevX2, prevY2);
-            ctx.lineTo(xx, y);
-            ctx.stroke();
-          }
-        }
-        prevX2 = xx;
-        prevY2 = y;
-      }
     }
   }
 
