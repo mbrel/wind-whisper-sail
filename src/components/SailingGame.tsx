@@ -50,26 +50,25 @@ function createInitialState(width: number, height: number): GameState {
 // Heading 0° = boat moving right. Angle of heading relative to wind direction:
 //   beam reach when heading is perpendicular to wind, i.e. heading = 0° or 180°.
 // We compute "off-beam" deviation from horizontal.
-function computeSpeed(heading: number, sailAngle: number): number {
-  // Distance from horizontal beam reach (heading 0 facing right is ideal).
-  // Allow either direction along x as beam reach but prefer +x (toward B).
+function computeSpeed(
+  heading: number,
+  sailAngle: number,
+  windStrength: number,
+): number {
   const h = ((heading % 360) + 360) % 360;
-  // Deviation from 0° (pointing right)
   let offBeam = Math.min(h, 360 - h); // 0..180
-  // If sailing left (toward 180°), strongly penalize because B is to the right.
   if (offBeam > 90) offBeam = 90 + (offBeam - 90) * 2;
 
-  // Beam reach factor: 1.0 at 0°, drops to 0 by ~70° off.
   const beamFactor = Math.max(0, 1 - offBeam / 70);
 
-  // No-go: if pointing toward the wind source (heading near 270° = up = into wind),
-  // beamFactor already drops to 0. Going downwind (heading near 90°) also penalized.
-
-  // Trim: optimal sail ≈ 45° on a beam reach.
-  const trimError = Math.abs(sailAngle - OPTIMAL_SAIL);
+  // Optimal sail angle drifts with wind: stronger wind → ease out a bit.
+  // wind 0.8 → ~38°, wind 1.0 → 45°, wind 1.2 → ~52°.
+  const optimalSail = OPTIMAL_SAIL + (windStrength - 1.0) * 35;
+  const trimError = Math.abs(sailAngle - optimalSail);
   const trimFactor = Math.max(0, 1 - trimError / 40);
 
-  return beamFactor * trimFactor;
+  // Wind strength scales the achievable speed (gusts → faster, lulls → slower).
+  return beamFactor * trimFactor * windStrength;
 }
 
 export function SailingGame() {
