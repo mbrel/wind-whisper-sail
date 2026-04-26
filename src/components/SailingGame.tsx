@@ -19,6 +19,8 @@ interface GameState {
   sailAngle: number; // 0 (centered) .. 90 (fully eased)
   rudderAngle: number; // degrees, signed; 0 = centered. Visual only.
   speed: number; // 0..1 normalized
+  windStrength: number; // ~0.8..1.2, oscillates smoothly over time
+  windPhase: number; // accumulator driving the gust oscillation
   start: { x: number; y: number };
   finish: { x: number; y: number };
   wake: Array<{ x: number; y: number; t: number }>;
