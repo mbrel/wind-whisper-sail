@@ -737,21 +737,19 @@ function drawWindField(
   // Normalize wind 0.55..1.45 → 0..1 for visual intensity.
   const t = Math.max(0, Math.min(1, (s.windStrength - 0.55) / 0.9));
 
-  // All visual params interpolate smoothly from `t`. No thresholds.
+  // Single strength knob drives every visual param. No thresholds, no curves.
   const lerp = (a: number, b: number) => a + (b - a) * t;
-  const lineCountF = lerp(10, 22); // fractional → smooth density
+  const lineCountF = lerp(10, 22);
   const lineCount = Math.floor(lineCountF);
-  const lastLaneFade = lineCountF - lineCount; // 0..1 fade-in for the next lane
+  const lastLaneFade = lineCountF - lineCount;
   const totalLanes = lineCount + (lastLaneFade > 0 ? 1 : 0);
 
-  const lineWidth = lerp(0.8, 2.4);
-  const baseAlpha = lerp(0.16, 0.46);
+  const lineWidth = lerp(0.8, 2.2);
+  const baseAlpha = lerp(0.18, 0.48);
   const scrollSpeed = lerp(70, 230); // px/sec — always DOWNWARD
-  const amplitude = lerp(14, 26);
-  const chevSpacing = lerp(110, 70);
+  const chevSpacing = lerp(110, 60);
 
   // Top atmospheric strip (unchanged).
-  const segH = 10;
   const bandHeight = Math.max(120, h * 0.22);
   const yStart = -30;
   const yEnd = bandHeight;
@@ -765,91 +763,63 @@ function drawWindField(
     return x - Math.floor(x);
   };
 
-  // Lanes are seeded by max possible count (22) so adding/removing a lane
-  // during a gust doesn't reshuffle the existing ones.
+  // Lanes are seeded against MAX_LANES so adding/removing a lane during a
+  // gust doesn't reshuffle the existing ones — they just fade in/out in place.
   const MAX_LANES = 22;
   const spacing = w / (MAX_LANES + 1);
-  const lanes: Array<{ x: number; phase: number; ampScale: number; fade: number }> = [];
+  const lanes: Array<{ x: number; fade: number }> = [];
   for (let i = 0; i < totalLanes; i++) {
-    const baseX = spacing * (i + 1) + (w - spacing * (MAX_LANES + 1)) / 2;
+    const baseX = spacing * (i + 1);
     const jitter = (rand(i + 1) - 0.5) * spacing * 0.6;
     const fade = i < lineCount ? 1 : lastLaneFade;
-    lanes.push({
-      x: baseX + jitter,
-      phase: rand(i + 9) * Math.PI * 2,
-      ampScale: 0.7 + rand(i + 17) * 0.6,
-      fade,
-    });
+    lanes.push({ x: baseX + jitter, fade });
   }
 
-  // Single global downward-moving offset. Subtracting it inside the wave means
-  // the pattern at fixed y matches what was previously at (y - scroll) — i.e.
-  // the wave visibly translates DOWN as time advances. NEVER reverse the sign.
-  const period = 200;
-  const scroll = (s.windPhase * scrollSpeed) % period;
-
-  // Wave shape is a function of (y, lane) only; downward motion comes purely
-  // from `(y - scroll)`. No vertical sine term, no oscillation in time.
-  const waveX = (lane: (typeof lanes)[number], y: number) => {
-    const yy = y - scroll;
-    return (
-      lane.x +
-      Math.sin(yy * 0.012 + lane.phase) * amplitude * lane.ampScale +
-      Math.sin(yy * 0.04 + lane.phase * 1.7) * 4 * lane.ampScale
-    );
-  };
-
   ctx.save();
-  ctx.lineCap = "round";
+  ctx.lineCap = "butt"; // crisp dash ends
   ctx.lineJoin = "round";
 
-  // 1. Flowing curves
+  // 1. Straight dashed vertical lines, scrolling DOWN.
+  //    A short segment translating downward is visually unambiguous — there is
+  //    no curve pattern, so no wagon-wheel / snake illusion is possible.
+  const dashLen = 14;
+  const gapLen = 10;
+  const period = dashLen + gapLen;
+  const scroll = (s.windPhase * scrollSpeed) % period;
+
   ctx.lineWidth = lineWidth;
   for (const lane of lanes) {
-    let prevX = waveX(lane, yStart);
-    let prevY = yStart;
-    for (let y = yStart + segH; y <= yEnd; y += segH) {
-      const x = waveX(lane, y);
-      const segAlpha = baseAlpha * fadeFor((prevY + y) / 2) * lane.fade;
-      if (segAlpha > 0.01) {
-        ctx.strokeStyle = `oklch(0.42 0.06 230 / ${segAlpha})`;
-        ctx.beginPath();
-        ctx.moveTo(prevX, prevY);
-        ctx.lineTo(x, y);
-        ctx.stroke();
-      }
-      prevX = x;
-      prevY = y;
+    // Start one full period above the band so dashes stream in cleanly.
+    for (let yTop = yStart - period + scroll; yTop < yEnd; yTop += period) {
+      const y0 = Math.max(yStart, yTop);
+      const y1 = Math.min(yEnd, yTop + dashLen);
+      if (y1 <= y0) continue;
+      const segAlpha = baseAlpha * fadeFor((y0 + y1) / 2) * lane.fade;
+      if (segAlpha < 0.01) continue;
+      ctx.strokeStyle = `oklch(0.42 0.06 230 / ${segAlpha})`;
+      ctx.beginPath();
+      ctx.moveTo(lane.x, y0);
+      ctx.lineTo(lane.x, y1);
+      ctx.stroke();
     }
   }
 
-  // 2. Chevron arrowheads — march DOWN the same curve as the lines.
+  // 2. Chevron arrowheads — straight down, marching with the dashes.
+  ctx.lineCap = "round";
   ctx.lineWidth = Math.max(1.2, lineWidth);
   const chevOffset = (s.windPhase * scrollSpeed) % chevSpacing;
   const baseChevAlpha = Math.min(0.9, baseAlpha + 0.3);
+  const wing = 4;
+  const back = 5;
   for (const lane of lanes) {
     for (let y = -20 + chevOffset; y < yEnd; y += chevSpacing) {
       const fade = fadeFor(y) * lane.fade;
       if (fade <= 0.05) continue;
-      const x = waveX(lane, y);
-      // Tangent: dx from neighboring samples, dy fixed +12 (always downward).
-      const ahead = waveX(lane, y + 6);
-      const behind = waveX(lane, y - 6);
-      const dx = ahead - behind;
-      const dy = 12;
-      const len = Math.hypot(dx, dy) || 1;
-      const tx = dx / len;
-      const ty = dy / len;
-      // Perpendicular for the wings.
-      const px = -ty;
-      const py = tx;
-      const wing = 4;
-      const back = 5;
       ctx.strokeStyle = `oklch(0.38 0.07 230 / ${baseChevAlpha * fade})`;
       ctx.beginPath();
-      ctx.moveTo(x - tx * back + px * wing, y - ty * back + py * wing);
-      ctx.lineTo(x, y);
-      ctx.lineTo(x - tx * back - px * wing, y - ty * back - py * wing);
+      ctx.moveTo(lane.x - wing, y - back);
+      ctx.lineTo(lane.x, y);
+      ctx.lineTo(lane.x + wing, y - back);
       ctx.stroke();
     }
   }
