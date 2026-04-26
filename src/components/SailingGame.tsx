@@ -623,10 +623,14 @@ function drawWindField(
   ctx.strokeStyle = `oklch(0.42 0.06 230 / ${alpha})`;
   ctx.lineWidth = lineWidth;
 
-  // Sample the curve as a polyline with steps small enough for smoothness.
-  const segH = 12;
-  const yStart = -60;
-  const yEnd = h + 60;
+  // Confine wind to the top band of the screen (atmospheric strip).
+  const segH = 10;
+  const bandHeight = Math.max(120, h * 0.22);
+  const yStart = -30;
+  const yEnd = bandHeight;
+  const fadeStart = bandHeight * 0.55; // begin fading to 0 here
+  const fadeFor = (y: number) =>
+    y <= fadeStart ? 1 : Math.max(0, 1 - (y - fadeStart) / (bandHeight - fadeStart));
 
   // Helper: deterministic pseudo-random in [0,1) from an integer seed.
   const rand = (n: number) => {
