@@ -357,38 +357,56 @@ function drawBoat(ctx: CanvasRenderingContext2D, s: GameState) {
   ctx.fillStyle = "oklch(0.3 0.02 80)";
   ctx.fill();
 
-  // Sail — single line pivoting from mast.
-  // Wind blows downward (+y in world). The sail swings to the leeward side.
-  // In boat-local coords, "down (world +y)" rotates by -heading.
-  // Compute leeward direction in local coords:
+  // Sail — triangular fabric sail pivoting from the mast.
+  // The boom rotates by sailAngle; the leech (back edge) curves outward to
+  // clearly read as flexible fabric bellied out by wind pressure.
   const headRad = (s.heading * Math.PI) / 180;
-  // World wind vector = (0, 1). Transform into boat-local frame (rotate by -heading):
-  const localWindY = Math.cos(headRad) * 1 + Math.sin(headRad) * 0; // = cos(h)
-  // localWindY > 0 means wind hits the boat from the +y local side → sail blows toward -y? Actually wind pushes sail in the wind's direction; sail extends downwind.
-  // We want sail to extend roughly opposite the wind-from direction, on the leeward side.
-  // Simpler: sail extends backward (-x in local) and swings to one side based on which side wind hits.
-  // localWindX = wind component along boat's forward axis (after rotating world (0,1) by -heading):
-  //   localX = cos(-h)*0 - sin(-h)*1 = sin(h)
-  //   localY = sin(-h)*0 + cos(-h)*1 = cos(h)
-  const lwx = Math.sin(headRad);
+  // Determine leeward side: which side of the boat the wind hits.
+  // World wind = (0, 1). Local-y component after rotating by -heading = cos(heading).
   const lwy = Math.cos(headRad);
-  // Side of boat receiving wind: sign of lwy (perpendicular to forward axis).
-  // Sail swings to opposite side (leeward).
   const side = lwy >= 0 ? -1 : 1;
-  void lwx;
 
-  const sailLen = 38;
+  const sailLen = 40;
   const sa = (s.sailAngle * Math.PI) / 180;
-  // Sail base pointing backward (-x), swung outward by sailAngle to the leeward side.
-  const sx = -Math.cos(sa) * sailLen;
-  const sy = side * Math.sin(sa) * sailLen;
+
+  // Boom endpoint (clew of the sail): runs from mast (0,0) backward and outward.
+  const clewX = -Math.cos(sa) * sailLen;
+  const clewY = side * Math.sin(sa) * sailLen;
+
+  // Belly: control point pushed perpendicular to the boom, toward leeward.
+  // Eased sail (large sailAngle) looks fuller; tight sail looks flatter.
+  const belly = 6 + Math.sin(sa) * 10;
+  const perpX = Math.sin(sa) * side;
+  const perpY = Math.cos(sa) * side;
+  const ctrlX = clewX / 2 + perpX * belly;
+  const ctrlY = clewY / 2 + perpY * belly;
+
+  // Filled triangular sail: mast -> curved leech -> back to mast.
   ctx.beginPath();
   ctx.moveTo(0, 0);
-  ctx.lineTo(sx, sy);
-  ctx.strokeStyle = "oklch(0.25 0.02 240)";
-  ctx.lineWidth = 3;
-  ctx.lineCap = "round";
+  ctx.quadraticCurveTo(ctrlX, ctrlY, clewX, clewY);
+  ctx.lineTo(0, 0);
+  ctx.closePath();
+  ctx.fillStyle = "oklch(0.97 0.01 80 / 0.92)";
+  ctx.fill();
+  ctx.strokeStyle = "oklch(0.3 0.04 240)";
+  ctx.lineWidth = 1.6;
+  ctx.lineJoin = "round";
   ctx.stroke();
+
+  // Boom (thin straight line along the foot, mast -> clew).
+  ctx.beginPath();
+  ctx.moveTo(0, 0);
+  ctx.lineTo(clewX, clewY);
+  ctx.strokeStyle = "oklch(0.35 0.03 80)";
+  ctx.lineWidth = 1.2;
+  ctx.stroke();
+
+  // Mast cap on top of sail base
+  ctx.beginPath();
+  ctx.arc(0, 0, 2.8, 0, Math.PI * 2);
+  ctx.fillStyle = "oklch(0.25 0.02 80)";
+  ctx.fill();
 
   ctx.restore();
 }
