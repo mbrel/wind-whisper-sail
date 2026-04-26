@@ -79,24 +79,24 @@ function computeSpeed(
   //   180 = into the wind (no-go)
   const a = angleToWind(heading);
 
-  // 1. Point-of-sail efficiency curve. Never zero — even in irons the boat
-  //    keeps a small drift. Numbers come straight from the spec.
+  // 1. Point-of-sail efficiency curve. Numbers per spec.
+  //    Wider beam-reach window (70–110°), no-go starts at 150°.
   let pointOfSailFactor: number;
-  if (a < 40) {
-    // Empopada (downwind): 0.7 → 0.8
-    pointOfSailFactor = 0.7 + (a / 40) * 0.1;
-  } else if (a < 80) {
-    // Largo (broad reach): 0.8 → 0.95
-    pointOfSailFactor = 0.8 + ((a - 40) / 40) * 0.15;
-  } else if (a <= 100) {
-    // Través (beam reach): peaks at 1.0 at 90°, eases to 0.95 at the edges
-    pointOfSailFactor = 1.0 - (Math.abs(a - 90) / 10) * 0.05;
-  } else if (a <= 140) {
-    // Ceñida (close-hauled): 0.9 → 0.7
-    pointOfSailFactor = 0.9 - ((a - 100) / 40) * 0.2;
+  if (a < 30) {
+    // Empopada (downwind): flat 0.75
+    pointOfSailFactor = 0.75;
+  } else if (a < 70) {
+    // Largo (broad reach): 0.85 → 0.95
+    pointOfSailFactor = 0.85 + ((a - 30) / 40) * 0.10;
+  } else if (a <= 110) {
+    // Través (beam reach): peaks at 1.0 at 90°, eases to ~0.95 at edges
+    pointOfSailFactor = 1.0 - (Math.abs(a - 90) / 20) * 0.05;
+  } else if (a <= 150) {
+    // Ceñida (close-hauled): 0.9 → 0.75
+    pointOfSailFactor = 0.9 - ((a - 110) / 40) * 0.15;
   } else {
     // No-go: 0.4 → 0.2
-    pointOfSailFactor = 0.4 - ((a - 140) / 40) * 0.2;
+    pointOfSailFactor = 0.4 - ((a - 150) / 30) * 0.2;
   }
 
   // 2. Optimal sail per point of sail. Spec gives clamp range [5°, 85°].
@@ -113,8 +113,8 @@ function computeSpeed(
   let speed = pointOfSailFactor * trimFactor * windStrength;
 
   // 5. Minimum-speed rule: outside the no-go zone the boat must always feel
-  //    like it's sailing, regardless of trim or lulls.
-  if (a < 140) {
+  //    like it's sailing, regardless of trim.
+  if (a < 150) {
     speed = Math.max(0.3, speed);
   }
 
@@ -516,10 +516,10 @@ type ZoneKey = "down" | "broad" | "beam" | "close" | "nogo";
 
 function pointOfSailZone(headingDeg: number): ZoneKey {
   const a = angleToWind(headingDeg);
-  if (a < 40) return "down";
-  if (a < 80) return "broad";
-  if (a <= 100) return "beam";
-  if (a <= 140) return "close";
+  if (a < 30) return "down";
+  if (a < 70) return "broad";
+  if (a <= 110) return "beam";
+  if (a <= 150) return "close";
   return "nogo";
 }
 
@@ -551,19 +551,19 @@ function drawCompass(ctx: CanvasRenderingContext2D, s: GameState) {
     label: string;
     mid: number;
   }> = [
-    // Empopada — 80° wide, centered on wind-toward direction (downwind)
-    { key: "down", label: "Empopada", start: BOTTOM - D(40), end: BOTTOM + D(40), mid: BOTTOM },
-    // Largo — 40° wide on each side (40°–80°)
-    { key: "broad", label: "Largo", start: BOTTOM - D(80), end: BOTTOM - D(40), mid: BOTTOM - D(60) },
-    { key: "broad", label: "Largo", start: BOTTOM + D(40), end: BOTTOM + D(80), mid: BOTTOM + D(60) },
-    // Través — 20° wide on each side (80°–100°)
-    { key: "beam", label: "Través", start: BOTTOM - D(100), end: BOTTOM - D(80), mid: BOTTOM - D(90) },
-    { key: "beam", label: "Través", start: BOTTOM + D(80), end: BOTTOM + D(100), mid: BOTTOM + D(90) },
-    // Ceñida — 40° wide on each side (100°–140°)
-    { key: "close", label: "Ceñida", start: BOTTOM - D(140), end: BOTTOM - D(100), mid: BOTTOM - D(120) },
-    { key: "close", label: "Ceñida", start: BOTTOM + D(100), end: BOTTOM + D(140), mid: BOTTOM + D(120) },
-    // No-go — 80° wide, centered opposite wind-toward (140°–180°)
-    { key: "nogo", label: "No-go", start: TOP - D(40), end: TOP + D(40), mid: TOP },
+    // Empopada — 60° wide, centered on wind-toward direction (downwind)
+    { key: "down", label: "Empopada", start: BOTTOM - D(30), end: BOTTOM + D(30), mid: BOTTOM },
+    // Largo — 40° wide on each side (30°–70°)
+    { key: "broad", label: "Largo", start: BOTTOM - D(70), end: BOTTOM - D(30), mid: BOTTOM - D(50) },
+    { key: "broad", label: "Largo", start: BOTTOM + D(30), end: BOTTOM + D(70), mid: BOTTOM + D(50) },
+    // Través — 40° wide on each side (70°–110°)
+    { key: "beam", label: "Través", start: BOTTOM - D(110), end: BOTTOM - D(70), mid: BOTTOM - D(90) },
+    { key: "beam", label: "Través", start: BOTTOM + D(70), end: BOTTOM + D(110), mid: BOTTOM + D(90) },
+    // Ceñida — 40° wide on each side (110°–150°)
+    { key: "close", label: "Ceñida", start: BOTTOM - D(150), end: BOTTOM - D(110), mid: BOTTOM - D(130) },
+    { key: "close", label: "Ceñida", start: BOTTOM + D(110), end: BOTTOM + D(150), mid: BOTTOM + D(130) },
+    // No-go — 60° wide, centered opposite wind-toward (150°–180°)
+    { key: "nogo", label: "No-go", start: TOP - D(30), end: TOP + D(30), mid: TOP },
   ];
 
   // Fill wedges (active one rendered a touch stronger).
@@ -817,6 +817,17 @@ function drawWake(ctx: CanvasRenderingContext2D, s: GameState) {
 function drawBoat(ctx: CanvasRenderingContext2D, s: GameState) {
   ctx.save();
   ctx.translate(s.boat.x, s.boat.y);
+
+  // Speed ring — subtle world-aligned halo, scales with boat speed.
+  // Drawn before the boat rotation so it stays circular regardless of heading.
+  const ringR = 24 + s.speed * 16; // 24px at rest → 40px at full speed
+  const ringAlpha = 0.05 + s.speed * 0.18; // very faint at low speed
+  ctx.beginPath();
+  ctx.arc(0, 0, ringR, 0, Math.PI * 2);
+  ctx.strokeStyle = `oklch(0.98 0.01 220 / ${ringAlpha})`;
+  ctx.lineWidth = 1;
+  ctx.stroke();
+
   ctx.rotate((s.heading * Math.PI) / 180);
 
   // Hull
