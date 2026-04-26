@@ -159,26 +159,37 @@ export function SailingGame() {
       ) {
         e.preventDefault();
         keysRef.current.add(e.key);
+        setNeedsFocus(false);
       }
     };
     const onKeyUp = (e: KeyboardEvent) => {
       keysRef.current.delete(e.key);
     };
+    // Listen on document so the events fire regardless of which element in the
+    // iframe currently has focus.
+    document.addEventListener("keydown", onKeyDown);
+    document.addEventListener("keyup", onKeyUp);
     window.addEventListener("keydown", onKeyDown);
     window.addEventListener("keyup", onKeyUp);
-    canvas.addEventListener("keydown", onKeyDown);
-    canvas.addEventListener("keyup", onKeyUp);
 
     // Make canvas focusable and grab focus so arrow keys reach the iframe.
     canvas.tabIndex = 0;
     canvas.style.outline = "none";
     const tryFocus = () => {
-      canvas.focus();
+      try {
+        window.focus();
+        canvas.focus();
+      } catch {
+        // ignore — the iframe may not be focusable yet
+      }
       if (document.activeElement === canvas) setNeedsFocus(false);
     };
     tryFocus();
-    canvas.addEventListener("pointerdown", tryFocus);
-    canvas.addEventListener("focus", () => setNeedsFocus(false));
+    const focusTimer = window.setTimeout(tryFocus, 200);
+    const onPointerDown = () => tryFocus();
+    canvas.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("focus", tryFocus);
+    document.addEventListener("visibilitychange", tryFocus);
 
     let raf = 0;
     let last = performance.now();
@@ -216,16 +227,33 @@ export function SailingGame() {
         if (keysRef.current.has("ArrowDown")) rudderTarget = 15;
         s.rudderAngle += (rudderTarget - s.rudderAngle) * Math.min(1, dt * 8);
 
-        // Wind gusts: smooth deterministic oscillation, ~0.8..1.2.
+        // Wind gusts: smooth deterministic oscillation, ~0.6..1.4 (wider range,
+        // a bit faster so gusts and lulls are unmistakable).
         s.windPhase += dt;
         const gust =
-          0.14 * Math.sin(s.windPhase * 0.45) +
-          0.06 * Math.sin(s.windPhase * 1.1 + 1.3);
-        s.windStrength = 1.0 + gust;
+          0.28 * Math.sin(s.windPhase * 0.55) +
+          0.12 * Math.sin(s.windPhase * 1.3 + 1.3);
+        s.windStrength = Math.max(0.55, Math.min(1.45, 1.0 + gust));
 
-        // Speed
+        // Speed (faster smoothing so gusts register quickly)
         const target = computeSpeed(s.heading, s.sailAngle, s.windStrength);
-        s.speed += (target - s.speed) * Math.min(1, dt * 3);
+        s.speed += (target - s.speed) * Math.min(1, dt * 5);
+
+        // Stability wobble: when overpowered with bad trim, the boat heading
+        // gets visibly pushed around (luffing / heeling cue without text).
+        const intoWindNow = 180 - angleOffWind(s.heading);
+        const baseOptNow = Math.max(8, Math.min(80, intoWindNow * 0.5));
+        const optNow = baseOptNow + (s.windStrength - 1.0) * 25;
+        const trimErrNow = Math.abs(s.sailAngle - optNow);
+        const overpowered = s.windStrength > 1.05 && trimErrNow > 12;
+        if (overpowered) {
+          const wobble =
+            (s.windStrength - 1.0) *
+            Math.min(1, trimErrNow / 30) *
+            Math.sin(s.windPhase * 6.5) *
+            6; // up to ±6°/sec
+          s.heading += wobble * dt;
+        }
 
         // Move
         const rad = (s.heading * Math.PI) / 180;
@@ -233,11 +261,11 @@ export function SailingGame() {
         s.boat.x += Math.cos(rad) * v * dt;
         s.boat.y += Math.sin(rad) * v * dt;
 
-        // Wake
+        // Wake — length and width now also scale with wind strength.
         if (s.speed > 0.05) {
           s.wake.push({ x: s.boat.x, y: s.boat.y, t: 0 });
         }
-        const wakeLifetime = 0.3 + s.speed * 2.4; // longer when faster
+        const wakeLifetime = 0.3 + s.speed * 2.4 * s.windStrength;
         for (const p of s.wake) p.t += dt;
         s.wake = s.wake.filter((p) => p.t < wakeLifetime);
 
@@ -267,9 +295,15 @@ export function SailingGame() {
 
     return () => {
       cancelAnimationFrame(raf);
+      window.clearTimeout(focusTimer);
       window.removeEventListener("resize", resize);
+      document.removeEventListener("keydown", onKeyDown);
+      document.removeEventListener("keyup", onKeyUp);
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("keyup", onKeyUp);
+      window.removeEventListener("focus", tryFocus);
+      document.removeEventListener("visibilitychange", tryFocus);
+      canvas.removeEventListener("pointerdown", onPointerDown);
     };
   }, []);
 
