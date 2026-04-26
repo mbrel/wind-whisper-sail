@@ -17,6 +17,7 @@ interface GameState {
   boat: { x: number; y: number };
   heading: number; // degrees, 0 = facing right (+x)
   sailAngle: number; // 0 (centered) .. 90 (fully eased)
+  rudderAngle: number; // degrees, signed; 0 = centered. Visual only.
   speed: number; // 0..1 normalized
   start: { x: number; y: number };
   finish: { x: number; y: number };
