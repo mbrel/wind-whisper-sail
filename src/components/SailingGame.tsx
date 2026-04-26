@@ -56,14 +56,14 @@ function createInitialState(width: number, height: number): GameState {
 }
 
 // Wind blows downward → wind direction vector = (0, +1).
-// angleOffWind returns the angle between the boat's heading vector and the
-// direction the wind is blowing TOWARD. 0° = sailing dead downwind (with the
-// wind). 180° = sailing straight into the wind. Beam reach = 90°.
-function angleOffWind(heading: number): number {
+// angleToWind returns the angle (0–180°) between the boat's heading vector and
+// the direction the wind is blowing TOWARD.
+//   0°   = sailing dead downwind (with the wind, empopada)
+//   90°  = beam reach (través)
+//   180° = pointing straight into the wind (no-go)
+function angleToWind(heading: number): number {
   const rad = (heading * Math.PI) / 180;
-  // heading vector dotted with wind direction (0, 1) → sin(heading) (since
-  // canvas y grows down and heading 0 = +x). Actually: (cos h, sin h) · (0, 1) = sin h.
-  // Angle between them = acos(sin h).
+  // bow = (cos h, sin h),  wind-toward = (0, 1)  →  dot = sin h
   const dot = Math.sin(rad);
   return (Math.acos(Math.max(-1, Math.min(1, dot))) * 180) / Math.PI;
 }
