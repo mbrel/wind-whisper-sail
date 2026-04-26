@@ -74,7 +74,7 @@ function computeSpeed(
   windStrength: number,
 ): number {
   // intoWind: 0 = downwind (wind from behind), 180 = into the wind.
-  const intoWind = 180 - angleOffWind(heading);
+  const intoWind = 180 - angleToWind(heading);
 
   // 1. Heading efficiency — peaks at beam reach (90°), zero in no-go zone.
   let headingEff: number;
