@@ -289,7 +289,7 @@ function draw(
   ctx.restore();
 
   // Wind arrow (top center, pointing down)
-  drawWindArrow(ctx, w / 2, 50);
+  drawWindArrow(ctx, w / 2, 50, s.windStrength);
 
   // Markers A and B
   drawMarker(ctx, s.start.x, s.start.y, "oklch(0.18 0.01 240)", "A");
