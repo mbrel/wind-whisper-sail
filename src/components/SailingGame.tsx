@@ -13,6 +13,12 @@ const MAX_SPEED_PXPS = 25;
 const FINISH_RADIUS = 36;
 const OPTIMAL_SAIL = 45; // for a beam reach with wind from abeam
 
+interface Waypoint {
+  id: "A" | "B" | "C" | "D";
+  x: number;
+  y: number;
+}
+
 interface GameState {
   boat: { x: number; y: number };
   heading: number; // degrees, 0 = facing right (+x)
@@ -21,26 +27,29 @@ interface GameState {
   speed: number; // 0..1 normalized
   windStrength: number; // ~0.8..1.2, oscillates smoothly over time
   windPhase: number; // accumulator driving the gust oscillation
-  start: { x: number; y: number };
-  finish: { x: number; y: number };
+  waypoints: Waypoint[];
+  currentTarget: number; // index of next waypoint to reach
   wake: Array<{ x: number; y: number; t: number }>;
   finished: boolean;
 }
 
 function createInitialState(width: number, height: number): GameState {
-  const y = height / 2;
-  const start = { x: width * 0.12, y };
-  const finish = { x: width * 0.88, y };
+  const waypoints: Waypoint[] = [
+    { id: "A", x: width * 0.1, y: height * 0.45 },
+    { id: "B", x: width * 0.42, y: height * 0.45 },
+    { id: "C", x: width * 0.72, y: height * 0.78 },
+    { id: "D", x: width * 0.92, y: height * 0.2 },
+  ];
   return {
-    boat: { ...start },
+    boat: { x: waypoints[0].x, y: waypoints[0].y },
     heading: 0,
     sailAngle: OPTIMAL_SAIL,
     rudderAngle: 0,
     speed: 0,
     windStrength: 1.0,
     windPhase: 0,
-    start,
-    finish,
+    waypoints,
+    currentTarget: 1,
     wake: [],
     finished: false,
   };
@@ -201,12 +210,18 @@ export function SailingGame() {
         s.boat.x = Math.max(20, Math.min(w - 20, s.boat.x));
         s.boat.y = Math.max(20, Math.min(h - 20, s.boat.y));
 
-        // Finish
-        const dx = s.boat.x - s.finish.x;
-        const dy = s.boat.y - s.finish.y;
-        if (Math.hypot(dx, dy) < FINISH_RADIUS) {
-          s.finished = true;
-          setFinished(true);
+        // Waypoint progression
+        if (s.currentTarget < s.waypoints.length) {
+          const wp = s.waypoints[s.currentTarget];
+          const dx = s.boat.x - wp.x;
+          const dy = s.boat.y - wp.y;
+          if (Math.hypot(dx, dy) < FINISH_RADIUS) {
+            s.currentTarget += 1;
+            if (s.currentTarget >= s.waypoints.length) {
+              s.finished = true;
+              setFinished(true);
+            }
+          }
         }
       }
 
@@ -239,7 +254,7 @@ export function SailingGame() {
       {finished && (
         <div className="absolute inset-0 flex items-center justify-center bg-background/50 backdrop-blur-sm">
           <div className="rounded-2xl bg-background p-8 shadow-xl">
-            <h2 className="mb-4 text-xl font-semibold">You reached B</h2>
+            <h2 className="mb-4 text-xl font-semibold">Circuit complete!</h2>
             <button
               onClick={resetGame}
               className="rounded-lg bg-primary px-6 py-2 text-sm font-medium text-primary-foreground transition hover:opacity-90"
@@ -265,6 +280,9 @@ function draw(
   ctx.fillStyle = "oklch(0.88 0.05 220)";
   ctx.fillRect(0, 0, w, h);
 
+  // Coastline (flat sand shapes hugging the edges, no overlap with circuit)
+  drawCoast(ctx, w, h);
+
   // Subtle dot grid
   ctx.fillStyle = "oklch(0.96 0.02 220 / 0.5)";
   const step = 36;
@@ -276,14 +294,16 @@ function draw(
     }
   }
 
-  // Faint horizontal guide line A → B
+  // Faint dashed guide path through all waypoints in order
   ctx.save();
-  ctx.strokeStyle = "oklch(0.5 0.05 220 / 0.3)";
+  ctx.strokeStyle = "oklch(0.35 0.05 240 / 0.22)";
   ctx.lineWidth = 1.5;
   ctx.setLineDash([6, 8]);
   ctx.beginPath();
-  ctx.moveTo(s.start.x, s.start.y);
-  ctx.lineTo(s.finish.x, s.finish.y);
+  ctx.moveTo(s.waypoints[0].x, s.waypoints[0].y);
+  for (let i = 1; i < s.waypoints.length; i++) {
+    ctx.lineTo(s.waypoints[i].x, s.waypoints[i].y);
+  }
   ctx.stroke();
   ctx.setLineDash([]);
   ctx.restore();
@@ -291,9 +311,32 @@ function draw(
   // Wind arrow (top center, pointing down)
   drawWindArrow(ctx, w / 2, 50, s.windStrength);
 
-  // Markers A and B
-  drawMarker(ctx, s.start.x, s.start.y, "oklch(0.18 0.01 240)", "A");
-  drawMarker(ctx, s.finish.x, s.finish.y, "oklch(0.18 0.01 240)", "B");
+  // Waypoints A, B, C, D — highlight current target with a pulsing ring
+  const now = performance.now() / 1000;
+  for (let i = 0; i < s.waypoints.length; i++) {
+    const wp = s.waypoints[i];
+    const isActive = i === s.currentTarget;
+    const isPassed = i < s.currentTarget;
+    if (isActive) {
+      // Pulsing outer ring
+      const pulse = 0.5 + 0.5 * Math.sin(now * 3);
+      ctx.beginPath();
+      ctx.arc(wp.x, wp.y, 18 + pulse * 10, 0, Math.PI * 2);
+      ctx.strokeStyle = `oklch(0.55 0.18 25 / ${0.45 - pulse * 0.3})`;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    }
+    const radius = isActive ? 16 : 12;
+    const alpha = isPassed ? 0.35 : 1;
+    drawMarker(
+      ctx,
+      wp.x,
+      wp.y,
+      `oklch(0.18 0.01 240 / ${alpha})`,
+      wp.id,
+      radius,
+    );
+  }
 
   // Wake (behind boat)
   drawWake(ctx, s);
@@ -416,16 +459,76 @@ function drawMarker(
   y: number,
   color: string,
   label: string,
+  radius: number = 12,
 ) {
   ctx.beginPath();
-  ctx.arc(x, y, 12, 0, Math.PI * 2);
+  ctx.arc(x, y, radius, 0, Math.PI * 2);
   ctx.fillStyle = color;
   ctx.fill();
   ctx.fillStyle = "white";
-  ctx.font = "bold 13px ui-sans-serif, system-ui";
+  ctx.font = `bold ${Math.round(radius * 1.05)}px ui-sans-serif, system-ui`;
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   ctx.fillText(label, x, y);
+}
+
+function drawCoast(ctx: CanvasRenderingContext2D, w: number, h: number) {
+  ctx.save();
+  ctx.fillStyle = "oklch(0.85 0.06 80)";
+  ctx.strokeStyle = "oklch(0.72 0.07 75 / 0.6)";
+  ctx.lineWidth = 1.5;
+
+  // Top-left bay corner
+  ctx.beginPath();
+  ctx.moveTo(0, 0);
+  ctx.lineTo(w * 0.08, 0);
+  ctx.bezierCurveTo(
+    w * 0.07, h * 0.05,
+    w * 0.04, h * 0.1,
+    w * 0.05, h * 0.15,
+  );
+  ctx.bezierCurveTo(
+    w * 0.03, h * 0.16,
+    w * 0.01, h * 0.12,
+    0, h * 0.1,
+  );
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  // Bottom-left larger curved shore
+  ctx.beginPath();
+  ctx.moveTo(0, h);
+  ctx.lineTo(0, h * 0.82);
+  ctx.bezierCurveTo(
+    w * 0.02, h * 0.86,
+    w * 0.05, h * 0.88,
+    w * 0.06, h * 0.92,
+  );
+  ctx.bezierCurveTo(
+    w * 0.05, h * 0.96,
+    w * 0.03, h * 0.98,
+    w * 0.04, h,
+  );
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  // Bottom-right small peninsula
+  ctx.beginPath();
+  ctx.moveTo(w, h);
+  ctx.lineTo(w, h * 0.9);
+  ctx.bezierCurveTo(
+    w * 0.97, h * 0.93,
+    w * 0.96, h * 0.96,
+    w * 0.97, h * 0.99,
+  );
+  ctx.lineTo(w * 0.95, h);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.restore();
 }
 
 function drawWindArrow(
