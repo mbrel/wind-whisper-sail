@@ -602,12 +602,16 @@ function drawCompass(ctx: CanvasRenderingContext2D, s: GameState) {
     ctx.stroke();
   }
 
-  // Labels (one per zone, deduped by key)
+  // Labels (one per zone, deduped by key).
+  // The canvas is rotated by the boat's heading, so we counter-rotate each
+  // label by -heading to keep it upright on screen no matter which way the
+  // boat is pointing. Wedges and ticks stay rotated with the boat.
   ctx.font = "9px ui-sans-serif, system-ui";
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   const seen = new Set<ZoneKey>();
   const labelR = R - 14;
+  const counterRot = -(s.heading * Math.PI) / 180;
   for (const w of wedges) {
     if (seen.has(w.key)) continue;
     seen.add(w.key);
@@ -617,7 +621,11 @@ function drawCompass(ctx: CanvasRenderingContext2D, s: GameState) {
       : "oklch(0.3 0.05 240 / 0.45)";
     const lx = Math.cos(w.mid) * labelR;
     const ly = Math.sin(w.mid) * labelR;
-    ctx.fillText(w.label, lx, ly);
+    ctx.save();
+    ctx.translate(lx, ly);
+    ctx.rotate(counterRot);
+    ctx.fillText(w.label, 0, 0);
+    ctx.restore();
   }
 
   ctx.restore();
