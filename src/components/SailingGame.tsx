@@ -37,6 +37,8 @@ function createInitialState(width: number, height: number): GameState {
     sailAngle: OPTIMAL_SAIL,
     rudderAngle: 0,
     speed: 0,
+    windStrength: 1.0,
+    windPhase: 0,
     start,
     finish,
     wake: [],
