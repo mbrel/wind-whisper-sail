@@ -1,66 +1,82 @@
-## A→B→C→D sailing circuit + minimal coastline
+## Make wind gusts produce clear, visible cause-effect
 
-All changes inside `src/components/SailingGame.tsx`.
+Single function rewrite inside `src/components/SailingGame.tsx`: replace `computeSpeed` with a clean three-factor model. No other files or behavior touched.
 
-### 1. Circuit data model
+### Problem with the current model
 
-Replace `start` / `finish` in `GameState` with:
-- `waypoints: Array<{ id: "A"|"B"|"C"|"D"; x: number; y: number }>` — fixed positions for the 4 points.
-- `currentTarget: number` — index of the next waypoint to reach (starts at 1, since the boat begins at A).
+`computeSpeed` measures how far the heading is from "0° (due east)" and penalizes everything else. That worked for the original A→B beam-reach drill, but on the new circuit:
+- B→C (broad reach, heading ≈ +45°) → `beamFactor ≈ 0.36` → boat crawls.
+- C→D (close-hauled, heading ≈ -55°) → `beamFactor ≈ 0.21` → boat barely moves.
 
-Initial layout (positions chosen to map cleanly to wind directions, wind blows ↓):
-- A: `(width * 0.10, height * 0.45)` — start
-- B: `(width * 0.42, height * 0.45)` — straight right of A → **beam reach** (través)
-- C: `(width * 0.72, height * 0.78)` — diagonal down-right of B → **broad reach** (largo)
-- D: `(width * 0.92, height * 0.20)` — diagonal up-right of C → **close-hauled** (ceñida)
+That hides the wind effect entirely (wind multiplier is dwarfed by the heading penalty). It also means there is no "overpowered" penalty: a gust ALWAYS speeds you up, even with a badly tight sail.
 
-Boat starts at A, heading 0° (right), sail at the current OPTIMAL_SAIL.
+### New model: `speed = base × wind × trim × heading`
 
-### 2. Progression logic
+```ts
+function computeSpeed(heading, sailAngle, windStrength) {
+  // 1. Angle off the wind: 0° = bow into wind, 180° = dead downwind.
+  //    Wind blows toward +y, so heading-to-wind = angle between heading vector
+  //    and +y axis.
+  const intoWind = angleOffWind(heading); // 0..180
 
-In the per-frame update (where the existing finish-check is):
-- Compute distance to `waypoints[currentTarget]`.
-- When distance < `FINISH_RADIUS`, advance `currentTarget`.
-- When `currentTarget` exceeds the last index, set `s.finished = true` (existing "You reached B" overlay text changes to "Circuit complete").
+  // 2. Heading efficiency — peaks at beam reach (90°), zero in no-go.
+  let headingEff;
+  if (intoWind < 40)        headingEff = 0;                     // no-go
+  else if (intoWind < 90)   headingEff = (intoWind - 40) / 50;  // close-hauled → beam
+                                                                // 0 .. 1.0
+  else if (intoWind < 135)  headingEff = 1.0 - (intoWind - 90) / 90 * 0.15;
+                                                                // beam → broad: 1.0 .. 0.85
+  else                      headingEff = 0.85 - (intoWind - 135) / 45 * 0.25;
+                                                                // broad → downwind: 0.85 .. 0.6
 
-### 3. Drawing
+  // 3. Optimal sail per point of sail (roughly half the angle off the wind),
+  //    further eased in stronger wind. This is what the player must chase.
+  const baseOptimal = Math.max(8, Math.min(80, intoWind * 0.5));
+  const optimalSail = baseOptimal + (windStrength - 1.0) * 25;
 
-Replace the single A/B markers and the straight horizontal guide line with circuit rendering:
+  const trimError = Math.abs(sailAngle - optimalSail);
+  // Symmetric falloff but slower than before so the "good band" is feelable.
+  let trimEff = Math.max(0, 1 - trimError / 35);
 
-- **Guide path**: draw a thin dashed polyline through all 4 waypoints in order, low opacity (`oklch(0.35 0.05 240 / 0.22)`), `lineWidth = 1.5`, dashed `[6, 8]` — mirrors the existing guide style.
-- **Waypoints**: loop through all 4 and draw with `drawMarker`. The currently active target gets a slightly larger radius (16 vs 12) and an outer pulsing ring (animated via `performance.now()`) so the player always sees where to go next. Already-passed waypoints render at reduced opacity.
-- Letters A/B/C/D stay white-on-near-black as today.
+  // 4. KEY LEARNING: overpowered penalty.
+  //    When wind is strong AND sail is tighter than optimal, efficiency drops
+  //    extra — a gust on a tight sail makes you slower, not faster.
+  if (windStrength > 1.0 && sailAngle < optimalSail) {
+    const overGust = windStrength - 1.0;          // 0..0.2
+    const tooTight = (optimalSail - sailAngle) / 30; // how far below optimal
+    trimEff *= Math.max(0.4, 1 - overGust * tooTight * 4);
+  }
+  //    And underpowered penalty: in a lull with the sail too open, you stall.
+  if (windStrength < 1.0 && sailAngle > optimalSail) {
+    const lull = 1.0 - windStrength;              // 0..0.2
+    const tooLoose = (sailAngle - optimalSail) / 30;
+    trimEff *= Math.max(0.4, 1 - lull * tooLoose * 4);
+  }
 
-### 4. Coastline (minimal context)
+  // 5. Final speed (normalized 0..1+, clamped at 1).
+  return Math.min(1, headingEff * trimEff * windStrength);
+}
+```
 
-Add a `drawCoast(ctx, w, h)` helper called from `draw()` BEFORE the dot grid (so dots and waypoints sit on top of land where they overlap, but in practice land is at the edges and won't overlap the play area).
+A small helper `angleOffWind(heading)` computes the angle between the heading vector and the wind direction (+y), returning 0..180.
 
-Approach — three flat sand-colored irregular shapes hugging the screen edges, using `bezierCurveTo` for soft natural-looking outlines:
-- Top-left landmass: small bay corner
-- Bottom-left landmass: larger curved shore along the bottom-left
-- Bottom-right landmass: small island/peninsula in the bottom-right corner
+### What the player will feel
 
-Constraints chosen so land never overlaps the circuit path:
-- Top-left land stays inside `x < width*0.07, y < height*0.18`
-- Bottom-left land stays inside `x < width*0.06, y > height*0.85`
-- Bottom-right land stays inside `x > width*0.96, y > height*0.92` (very small)
+- **Beam reach (A→B)**, sail at ~45°, wind 1.0 → speed ≈ 1.0 → long wake.
+- **Same leg, gust to 1.2**, sail unchanged at 45° (now too tight for the gust whose optimal is ~50°) → trim drops to ~0.85, then the overpowered penalty knocks it further → boat momentarily slows or stays flat. **Player learns: ease the sail.**
+- **Player presses Right** to ease to ~52° → trimEff snaps back to 1.0 × wind 1.2 → speed jumps to peak → wake visibly grows.
+- **Lull to 0.8** with the sail still at 52° → underpowered penalty kicks in → wake shortens. **Player learns: trim back in.**
+- **Broad reach (B→C)**, intoWind ≈ 135°, optimal sail ~67° → with sail still at 45° (too tight) the player gets visible underperformance until they ease.
+- **Close-hauled (C→D)**, intoWind ≈ 55°, optimal sail ~27° → sail must be trimmed in hard.
 
-Fill: warm sand `oklch(0.85 0.06 80)` with a thin slightly darker outline `oklch(0.72 0.07 75 / 0.6)`. Flat color, no texture.
-
-### 5. Cleanup
-
-- Remove unused `start` / `finish` fields from state.
-- Update the "You reached B" copy to "Circuit complete!" (one-word UI change, not a gameplay text instruction).
-- All other systems (compass, rudder, sail constraint, wind gusts, wake, point-of-sail zones) remain untouched and continue to work — the compass will naturally light up "Través" on A→B, "Largo" on B→C, and "Ceñida" on C→D, providing the non-textual learning cue requested.
-
-### Why this teaches the three points of sail
-
-- **A→B (horizontal right)**: heading 0°, wind from 90° → 90° apart → beam reach. Optimal sail ≈ 45°. Player can keep current trim.
-- **B→C (down-right)**: heading ≈ 45° (more aligned with wind direction +y) → broad reach. Optimal sail eases out toward 60–70°. Player must press Right to ease.
-- **C→D (up-right)**: heading ≈ -55° (against the wind) → close-hauled. Optimal sail trims in toward 20–25°. Player must press Left to trim. Pushing too far up brings them into the no-go zone (compass top), and the boat slows visibly.
+Everything else (wake rendering, gust oscillation, sail visuals, compass) already responds to `s.speed`, so nothing else needs to change. The wake will naturally:
+- lengthen on strong wind + good trim,
+- shorten on strong wind + bad trim (overpowered),
+- stay medium on weak wind + good trim,
+- collapse on weak wind + bad trim.
 
 ### Out of scope
 
-- No text hints, numeric UI, or per-leg messages.
-- No new mechanics (no tacking aid, no anchor, no obstacles).
-- No changes to physics.ts or types.ts.
+- No state changes, no new mechanics, no UI, no text feedback.
+- No changes to the gust oscillation itself (already 0.8..1.2 smooth sine).
+- No changes to drawing functions.
