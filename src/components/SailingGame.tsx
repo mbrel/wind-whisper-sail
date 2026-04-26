@@ -25,8 +25,8 @@ interface GameState {
   sailAngle: number; // 0 (centered) .. 90 (fully eased)
   rudderAngle: number; // degrees, signed; 0 = centered. Visual only.
   speed: number; // 0..1 normalized
-  windStrength: number; // ~0.8..1.2, oscillates smoothly over time
-  windPhase: number; // accumulator driving the gust oscillation
+  windStrength: number; // constant 1.0 (variability removed)
+  windPhase: number; // accumulator driving the wind-line scroll animation
   waypoints: Waypoint[];
   currentTarget: number; // index of next waypoint to reach
   wake: Array<{ x: number; y: number; t: number }>;
@@ -233,15 +233,11 @@ export function SailingGame() {
         if (keysRef.current.has("ArrowDown")) rudderTarget = 15;
         s.rudderAngle += (rudderTarget - s.rudderAngle) * Math.min(1, dt * 8);
 
-        // Wind gusts: smooth deterministic oscillation, 0.85..1.15. Gentle
-        // swell only — direction never changes, strength never reverses.
+        // Wind: constant direction (downward), constant strength (1.0).
+        // windPhase still advances purely to drive the wind-line scroll.
         s.windPhase += dt;
-        const gust =
-          0.10 * Math.sin(s.windPhase * 0.55) +
-          0.05 * Math.sin(s.windPhase * 1.3 + 1.3);
-        s.windStrength = Math.max(0.85, Math.min(1.15, 1.0 + gust));
 
-        // Speed (faster smoothing so gusts register quickly)
+        // Speed (linear in heading + trim only — no wind variation).
         const target = computeSpeed(s.heading, s.sailAngle, s.windStrength);
         s.speed += (target - s.speed) * Math.min(1, dt * 5);
 
@@ -253,11 +249,11 @@ export function SailingGame() {
         s.boat.x += Math.cos(rad) * v * dt;
         s.boat.y += Math.sin(rad) * v * dt;
 
-        // Wake — length and width now also scale with wind strength.
+        // Wake — length scales with speed only.
         if (s.speed > 0.01) {
           s.wake.push({ x: s.boat.x, y: s.boat.y, t: 0 });
         }
-        const wakeLifetime = 0.3 + s.speed * 2.4 * s.windStrength;
+        const wakeLifetime = 0.3 + s.speed * 2.4;
         for (const p of s.wake) p.t += dt;
         s.wake = s.wake.filter((p) => p.t < wakeLifetime);
 
@@ -711,20 +707,15 @@ function drawWindField(
   h: number,
   s: GameState,
 ) {
-  // Normalize wind 0.55..1.45 → 0..1 for visual intensity.
-  const t = Math.max(0, Math.min(1, (s.windStrength - 0.85) / 0.30));
+  // Constant wind: every visual parameter is fixed. windPhase still drives
+  // the downward scroll so the lines keep moving at a steady pace.
+  const lineCount = 14;
+  const totalLanes = lineCount;
 
-  // Single strength knob drives every visual param. No thresholds, no curves.
-  const lerp = (a: number, b: number) => a + (b - a) * t;
-  const lineCountF = lerp(10, 22);
-  const lineCount = Math.floor(lineCountF);
-  const lastLaneFade = lineCountF - lineCount;
-  const totalLanes = lineCount + (lastLaneFade > 0 ? 1 : 0);
-
-  const lineWidth = lerp(0.8, 2.2);
-  const baseAlpha = lerp(0.18, 0.48);
-  const scrollSpeed = lerp(70, 230); // px/sec — always DOWNWARD
-  const chevSpacing = lerp(110, 60);
+  const lineWidth = 1.3;
+  const baseAlpha = 0.30;
+  const scrollSpeed = 140; // px/sec — always DOWNWARD, constant
+  const chevSpacing = 85;
 
   // Top atmospheric strip (unchanged).
   const bandHeight = Math.max(120, h * 0.22);
