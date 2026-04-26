@@ -307,6 +307,15 @@ export function SailingGame() {
     };
   }, []);
 
+  const pressKey = (key: string, down: boolean) => {
+    if (down) {
+      keysRef.current.add(key);
+      setNeedsFocus(false);
+    } else {
+      keysRef.current.delete(key);
+    }
+  };
+
   return (
     <div
       className="relative h-screen w-screen overflow-hidden bg-[oklch(0.92_0.04_220)]"
@@ -314,9 +323,11 @@ export function SailingGame() {
     >
       <canvas ref={canvasRef} className="absolute inset-0" />
 
+      <TouchControls onPress={pressKey} />
+
       {needsFocus && !finished && (
         <div className="pointer-events-none absolute bottom-4 left-1/2 -translate-x-1/2 rounded-full bg-foreground/70 px-3 py-1 text-xs text-background">
-          Click to play — use arrow keys
+          Use arrows or on-screen controls
         </div>
       )}
 
@@ -333,6 +344,84 @@ export function SailingGame() {
           </div>
         </div>
       )}
+    </div>
+  );
+}
+
+// ===== Touch controls =====
+
+function TouchControls({
+  onPress,
+}: {
+  onPress: (key: string, down: boolean) => void;
+}) {
+  const bind = (key: string) => {
+    const press = (e: React.PointerEvent) => {
+      e.preventDefault();
+      (e.target as Element).setPointerCapture?.(e.pointerId);
+      onPress(key, true);
+    };
+    const release = (e: React.PointerEvent) => {
+      e.preventDefault();
+      onPress(key, false);
+    };
+    return {
+      onPointerDown: press,
+      onPointerUp: release,
+      onPointerCancel: release,
+      onPointerLeave: release,
+    };
+  };
+
+  const btn =
+    "flex items-center justify-center rounded-full bg-foreground/15 text-background backdrop-blur-md select-none active:bg-foreground/30 transition shadow-md";
+
+  return (
+    <div
+      className="pointer-events-none absolute inset-x-0 bottom-0 flex md:hidden [@media(pointer:fine)_and_(min-width:768px)]:hidden items-end justify-between p-4 pb-6"
+      style={{ touchAction: "none" }}
+    >
+      {/* Sail trim — left */}
+      <div className="pointer-events-auto flex flex-col items-center gap-2">
+        <button
+          aria-label="Trim sail in"
+          className={`${btn} h-14 w-14 text-2xl`}
+          {...bind("ArrowLeft")}
+        >
+          ▲
+        </button>
+        <span className="rounded bg-foreground/40 px-2 py-0.5 text-[10px] uppercase tracking-wider text-background">
+          Sail
+        </span>
+        <button
+          aria-label="Ease sail out"
+          className={`${btn} h-14 w-14 text-2xl`}
+          {...bind("ArrowRight")}
+        >
+          ▼
+        </button>
+      </div>
+
+      {/* Steering — right */}
+      <div className="pointer-events-auto flex flex-col items-center gap-2">
+        <button
+          aria-label="Head up (toward wind)"
+          className={`${btn} h-16 w-16 text-2xl`}
+          {...bind("ArrowUp")}
+        >
+          ▲
+        </button>
+        <span className="rounded bg-foreground/40 px-2 py-0.5 text-[10px] uppercase tracking-wider text-background">
+          Steer
+        </span>
+        <button
+          aria-label="Bear away (with wind)"
+          className={`${btn} h-16 w-16 text-2xl`}
+          {...bind("ArrowDown")}
+        >
+          ▼
+        </button>
+      </div>
     </div>
   );
 }
@@ -623,10 +712,14 @@ function drawWindField(
   ctx.strokeStyle = `oklch(0.42 0.06 230 / ${alpha})`;
   ctx.lineWidth = lineWidth;
 
-  // Sample the curve as a polyline with steps small enough for smoothness.
-  const segH = 12;
-  const yStart = -60;
-  const yEnd = h + 60;
+  // Confine wind to the top band of the screen (atmospheric strip).
+  const segH = 10;
+  const bandHeight = Math.max(120, h * 0.22);
+  const yStart = -30;
+  const yEnd = bandHeight;
+  const fadeStart = bandHeight * 0.55; // begin fading to 0 here
+  const fadeFor = (y: number) =>
+    y <= fadeStart ? 1 : Math.max(0, 1 - (y - fadeStart) / (bandHeight - fadeStart));
 
   // Helper: deterministic pseudo-random in [0,1) from an integer seed.
   const rand = (n: number) => {
@@ -659,41 +752,45 @@ function drawWindField(
     );
   };
 
-  // 1. Draw curves spanning the full screen height.
+  // 1. Draw curves within the top band, fading toward the bottom of the band.
   for (const lane of lanes) {
-    ctx.beginPath();
-    ctx.moveTo(sampleX(lane, yStart), yStart);
+    let prevX = sampleX(lane, yStart);
+    let prevY = yStart;
     for (let y = yStart + segH; y <= yEnd; y += segH) {
-      ctx.lineTo(sampleX(lane, y), y);
+      const x = sampleX(lane, y);
+      const segAlpha = alpha * fadeFor((prevY + y) / 2);
+      if (segAlpha > 0.01) {
+        ctx.strokeStyle = `oklch(0.42 0.06 230 / ${segAlpha})`;
+        ctx.beginPath();
+        ctx.moveTo(prevX, prevY);
+        ctx.lineTo(x, y);
+        ctx.stroke();
+      }
+      prevX = x;
+      prevY = y;
     }
-    ctx.stroke();
   }
 
-  // 2. Chevron arrowheads scrolling down each lane — denser so multiple
-  //    chevrons appear in every lane top-to-bottom.
-  const chevronAlpha = Math.min(0.9, alpha + 0.3);
-  ctx.strokeStyle = `oklch(0.38 0.07 230 / ${chevronAlpha})`;
+  // 2. Chevron arrowheads scrolling down each lane within the band.
   ctx.lineWidth = Math.max(1.2, lineWidth);
-  const chevSpacing = 90;
+  const chevSpacing = 80;
   const chevOffset = (s.windPhase * scrollSpeed) % chevSpacing;
+  const baseChevAlpha = Math.min(0.9, alpha + 0.3);
   for (const lane of lanes) {
-    for (
-      let y = -40 + chevOffset;
-      y < h + 40;
-      y += chevSpacing
-    ) {
+    for (let y = -20 + chevOffset; y < yEnd; y += chevSpacing) {
+      const fade = fadeFor(y);
+      if (fade <= 0.05) continue;
       const x = sampleX(lane, y);
-      // Tangent: derivative of sampleX with respect to y, dominated by the main sine.
       const dy = 1;
       const dx = sampleX(lane, y + 6) - sampleX(lane, y - 6);
       const len = Math.hypot(dx, dy * 12) || 1;
       const tx = dx / len;
       const ty = (dy * 12) / len;
-      // Perpendicular for the chevron wings
       const px = -ty;
       const py = tx;
       const wing = 4;
       const back = 5;
+      ctx.strokeStyle = `oklch(0.38 0.07 230 / ${baseChevAlpha * fade})`;
       ctx.beginPath();
       ctx.moveTo(x - tx * back + px * wing, y - ty * back + py * wing);
       ctx.lineTo(x, y);
@@ -702,36 +799,40 @@ function drawWindField(
     }
   }
 
-  // 3. Optional gust pulse layer when windStrength > 1.05.
+  // 3. Optional gust pulse layer when windStrength > 1.05 — confined to band.
   if (s.windStrength > 1.05) {
     const gustT = Math.min(1, (s.windStrength - 1.05) / 0.15);
     const gustAlpha = 0.15 + gustT * 0.3;
-    ctx.strokeStyle = `oklch(0.4 0.07 230 / ${gustAlpha})`;
     ctx.lineWidth = 1.6;
     const gustLanes = 3;
     const gScrollSpeed = scrollSpeed * 1.4;
-    const gScroll = (s.windPhase * gScrollSpeed) % 200;
+    const gScroll = (s.windPhase * gScrollSpeed) % bandHeight;
     for (let i = 0; i < gustLanes; i++) {
       const seed = i * 31 + 5;
-      const baseX = w * (0.2 + rand(seed) * 0.6);
+      const baseX = w * (0.15 + rand(seed) * 0.7);
       const phase = rand(seed + 3) * Math.PI * 2;
-      const startY = -40 + ((rand(seed + 7) * h * 0.4) + gScroll) % (h * 1.2) - h * 0.2;
-      const endY = startY + h * 0.55;
-      ctx.beginPath();
-      let first = true;
+      const startY = -20 + ((rand(seed + 7) * bandHeight + gScroll) % (bandHeight + 60)) - 30;
+      const endY = Math.min(yEnd, startY + bandHeight * 0.7);
+      let prevX2: number | null = null;
+      let prevY2 = startY;
       for (let y = startY; y <= endY; y += segH) {
         const xx =
           baseX +
           Math.sin(y * 0.014 + phase) * (amplitude + 4) +
           Math.sin(y * 0.05 + phase * 1.3) * 4;
-        if (first) {
-          ctx.moveTo(xx, y);
-          first = false;
-        } else {
-          ctx.lineTo(xx, y);
+        if (prevX2 !== null) {
+          const segA = gustAlpha * fadeFor((prevY2 + y) / 2);
+          if (segA > 0.02) {
+            ctx.strokeStyle = `oklch(0.4 0.07 230 / ${segA})`;
+            ctx.beginPath();
+            ctx.moveTo(prevX2, prevY2);
+            ctx.lineTo(xx, y);
+            ctx.stroke();
+          }
         }
+        prevX2 = xx;
+        prevY2 = y;
       }
-      ctx.stroke();
     }
   }
 
