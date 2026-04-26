@@ -511,8 +511,8 @@ function draw(
 }
 
 // Five points of sail keyed off `angleToWind` directly.
-//   0–45    → empopada (downwind)
-//   45–80   → largo (broad reach)
+//   0–40    → empopada (downwind)
+//   40–80   → largo (broad reach)
 //   80–100  → través (beam reach)
 //   100–140 → ceñida (close reach / close-hauled)
 //   140–180 → no-go zone
