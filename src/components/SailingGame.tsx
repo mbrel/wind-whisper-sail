@@ -73,6 +73,7 @@ export function SailingGame() {
   const stateRef = useRef<GameState | null>(null);
   const keysRef = useRef<Set<string>>(new Set());
   const [finished, setFinished] = useState(false);
+  const [needsFocus, setNeedsFocus] = useState(true);
 
   const resetGame = () => {
     const canvas = canvasRef.current;
