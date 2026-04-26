@@ -241,7 +241,7 @@ export function SailingGame() {
 
         // Stability wobble: when overpowered with bad trim, the boat heading
         // gets visibly pushed around (luffing / heeling cue without text).
-        const intoWindNow = 180 - angleOffWind(s.heading);
+        const intoWindNow = 180 - angleToWind(s.heading);
         const baseOptNow = Math.max(8, Math.min(80, intoWindNow * 0.5));
         const optNow = baseOptNow + (s.windStrength - 1.0) * 25;
         const trimErrNow = Math.abs(s.sailAngle - optNow);
