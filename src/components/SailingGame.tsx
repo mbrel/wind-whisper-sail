@@ -210,12 +210,18 @@ export function SailingGame() {
         s.boat.x = Math.max(20, Math.min(w - 20, s.boat.x));
         s.boat.y = Math.max(20, Math.min(h - 20, s.boat.y));
 
-        // Finish
-        const dx = s.boat.x - s.finish.x;
-        const dy = s.boat.y - s.finish.y;
-        if (Math.hypot(dx, dy) < FINISH_RADIUS) {
-          s.finished = true;
-          setFinished(true);
+        // Waypoint progression
+        if (s.currentTarget < s.waypoints.length) {
+          const wp = s.waypoints[s.currentTarget];
+          const dx = s.boat.x - wp.x;
+          const dy = s.boat.y - wp.y;
+          if (Math.hypot(dx, dy) < FINISH_RADIUS) {
+            s.currentTarget += 1;
+            if (s.currentTarget >= s.waypoints.length) {
+              s.finished = true;
+              setFinished(true);
+            }
+          }
         }
       }
 
