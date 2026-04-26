@@ -144,7 +144,7 @@ export function SailingGame() {
           s.sailAngle = Math.max(0, s.sailAngle - TRIM_RATE * dt);
         }
         if (keysRef.current.has("ArrowRight")) {
-          s.sailAngle = Math.min(90, s.sailAngle + TRIM_RATE * dt);
+          s.sailAngle = Math.min(MAX_SAIL, s.sailAngle + TRIM_RATE * dt);
         }
 
         // Speed
