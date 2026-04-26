@@ -1,113 +1,118 @@
 ## Goal
 
-Rewrite `drawWindField` so the wind reads as a single, unambiguous downward flow whose **speed, density, opacity, and curve depth** all scale with `windStrength`. No vertical oscillation, no apparent upward motion, no "gust pulse" overlay competing with the main flow.
+Switch the compass from the inverted `intoWind = 180 − angleToWind` convention to using `angleToWind` directly (0° = downwind, 90° = beam, 180° = into wind), apply the new five-zone thresholds, and re-lay out the compass wedges so each label sits exactly over its angular range.
+
+The compass keeps its current behavior: rotates with the boat, wind stays world-fixed pointing down.
 
 ## Where
 
-`src/components/SailingGame.tsx` → `drawWindField` (lines ~708–854). The rest of the file is untouched. The function still draws into the top atmospheric band — its position, height, and fade-out are unchanged.
+`src/components/SailingGame.tsx`. Two functions touched:
 
-## What's wrong now
+- `pointOfSailZone(headingDeg)` (lines 525–538) — replace the body to use `angleToWind` and the new thresholds.
+- `drawCompass(ctx, s)` (lines 540–626) — replace the wedges array with the new geometry. Everything else (translate, rotate, ticks, label rendering, colors) stays.
 
-1. **Apparent upward motion.** The wave term is `sin((y + scroll) * 0.008 + phase)`. As `scroll` grows over time, the wave pattern at any fixed `y` evolves the same way it would if you slid the pattern *upward*. The curves don't visibly travel down.
-2. **Chevrons march down**, but they're disconnected from the line pattern, so the eye gets mixed signals.
-3. **Gust pulse layer** adds a second set of lines with their own scroll math — extra noise that's not needed once the main flow itself reacts to strength.
+`computeSpeed`, `physics.ts`, the wind field, the boat, controls — all untouched.
 
-## New implementation (single function rewrite)
+## 1. New angle helper + zones
 
-### Smooth strength signal
-
-```ts
-const t = clamp((s.windStrength - 0.55) / 0.9, 0, 1); // 0..1
-```
-
-All visual params interpolate from this. No thresholds, no branches.
-
-### Per-strength visual params (smooth)
-
-| Param             | Low wind (t=0) | High wind (t=1) |
-|-------------------|----------------|-----------------|
-| Lane count        | 10             | 22              |
-| Line width        | 0.8 px         | 2.4 px          |
-| Base alpha        | 0.16           | 0.46            |
-| Scroll speed      | 70 px/s        | 230 px/s        |
-| Curve amplitude   | 14 px          | 26 px           |
-| Chevron spacing   | 110 px         | 70 px           |
-
-### Lane definitions (deterministic, stable across frames)
-
-Same `rand(seed)` helper. Each lane has `{ baseX, phaseX, ampScale }`. Number of lanes is `lineCount = round(10 + t*12)` — but seeds are reused for the first N lanes, so adding/removing a lane during a gust just appears/disappears at its fixed x without reshuffling the others. Smooth fade-in/out for the *last* lane based on the fractional part of `10 + t*12` so density changes don't pop.
-
-### Direction fix (the core bug)
-
-The wave shape is a function of y only:
+Replace `pointOfSailZone` with a clean version:
 
 ```ts
-const waveX = (lane, y) => lane.baseX + sin(y * 0.012 + lane.phaseX) * amplitude * lane.ampScale;
-```
+type ZoneKey = "down" | "broad" | "beam" | "close" | "nogo";
 
-The downward motion comes from a single global **y-offset** that grows with time, and we draw the curve over `y ∈ [yStart - scroll % period, yEnd]` so each segment is plotted at its world y while the *pattern* is sampled at `y - scroll`:
+// 0° = sailing with the wind (downwind). 180° = pointing into the wind.
+function angleToWind(headingDeg: number): number {
+  // World wind blows toward +y. Heading 0 = +x. The angle between the
+  // boat's heading vector and the wind-toward direction:
+  //   bow = (cos h, sin h),  wind = (0, 1)  →  dot = sin h
+  // Use abs to fold the symmetric port/starboard halves into 0..180.
+  const rad = (headingDeg * Math.PI) / 180;
+  const dot = Math.sin(rad);
+  return (Math.acos(Math.max(-1, Math.min(1, dot))) * 180) / Math.PI;
+}
 
-```ts
-const period = 200;
-const scroll = (s.windPhase * scrollSpeed) % period;
-// at each draw y, sample the wave at (y - scroll) so the wave pattern
-// translates DOWN as scroll grows.
-const x = waveX(lane, y - scroll);
-```
-
-Because `scroll` is *subtracted*, when scroll increases, the wave pattern at fixed y now matches the pattern that was previously at `y - Δ` — i.e. the wave has moved **down** by Δ. That's the behavior the user wants. (The current code adds `scroll`, producing the opposite.)
-
-### Drawing the lines
-
-For each lane, walk y from `yStart` to `yEnd` in `segH = 10` steps. For each segment:
-
-```ts
-const segAlpha = baseAlpha * fadeFor(midY) * laneFade;
-ctx.strokeStyle = `oklch(0.42 0.06 230 / ${segAlpha})`;
-ctx.lineWidth = lineWidth;
-ctx.beginPath(); ctx.moveTo(prevX, prevY); ctx.lineTo(x, y); ctx.stroke();
-```
-
-`fadeFor(y)` keeps the existing soft fade at the bottom of the band so it dissolves into the sea.
-
-`laneFade` is 1 for all but the last lane, which fades from 0→1 based on the fractional part of the lane-count formula. This is what makes density changes smooth.
-
-### Chevrons (reinforce direction, never reverse)
-
-Chevrons march down the *exact same* curve as the lines:
-
-```ts
-const chevOffset = (s.windPhase * scrollSpeed) % chevSpacing;
-for (let y = -20 + chevOffset; y < yEnd; y += chevSpacing) {
-  const x = waveX(lane, y - scroll);
-  // tangent estimated from neighboring sample points (dy positive → arrow down)
-  const ahead = waveX(lane, (y + 6) - scroll);
-  const behind = waveX(lane, (y - 6) - scroll);
-  const dx = ahead - behind, dy = 12;
-  // ... draw V-arrow opening upward so the tip points down ...
+function pointOfSailZone(headingDeg: number): ZoneKey {
+  const a = angleToWind(headingDeg);
+  if (a < 45) return "down";   // 0–45  empopada
+  if (a < 80) return "broad";  // 45–80 largo
+  if (a <= 100) return "beam"; // 80–100 través
+  if (a <= 140) return "close";// 100–140 ceñida
+  return "nogo";               // 140–180
 }
 ```
 
-The `chevSpacing` shrinks with strength → arrows feel denser in stronger wind. Chevron speed is automatically tied to scroll speed, so they always travel down with the flow at the same rate.
+The old free helper `angleOffWind` (line 62) returned the same numeric value as the new `angleToWind` — same formula, same range — so we just rename it for clarity. All other call sites (`computeSpeed`, the wobble block, `pointOfSailZone`) keep using it; nothing changes numerically in physics.
 
-### Removed
+Replace every `angleOffWind(...)` reference in the file with `angleToWind(...)` so the new naming is consistent (lines 77, 244 in `SailingGame.tsx`).
 
-- The whole `if (s.windStrength > 1.05) { ... gust pulse layer ... }` block. With strength-driven density/opacity/speed on the main flow, a separate pulse layer is redundant and was the source of the most chaotic motion.
+## 2. New compass wedge layout
 
-### What stays exactly the same
+The compass is drawn after `ctx.rotate(heading)`. In the un-rotated frame (heading = 0), the boat faces local +x (right) and the wind blows toward local +y (down). So:
 
-- Band geometry: `bandHeight = max(120, h * 0.22)`, `yStart = -30`, `yEnd = bandHeight`.
-- Soft `fadeFor` toward the sea.
-- Color tokens (`oklch(0.42 0.06 230 / α)` for lines, `oklch(0.38 0.07 230 / α)` for chevrons).
-- Function signature; called the same way from `draw`.
+- Local angle `+π/2` (bottom of compass) is the wind-toward direction → that's where **empopada** (downwind) sits.
+- Local angle `−π/2` (top of compass) is the wind-from direction → that's where **no-go** sits.
+- Beam reach (través, 90° off the wind) is at local 0 (right) and ±π (left) — i.e. perpendicular to the wind axis.
 
-## What the player will perceive
+Each zone's angular width on the compass equals its angle range. Total: 90 (down) + 2×35 (broad) + 2×20 (beam) + 2×40 (close) + 80 (nogo) = 360. ✓
 
-- Wind always flows top → bottom, visibly. No part of the visual ever appears to move upward.
-- A gust = more lines, faster, thicker, slightly bolder curves, denser arrows. A lull = fewer, slower, thinner, lighter — same direction.
-- Transitions are continuous — no popping in/out of lanes, no flicker.
+Replace the wedges array with (angles in degrees, then converted):
+
+```ts
+const D = (deg: number) => (deg * Math.PI) / 180;
+const BOTTOM = Math.PI / 2; // empopada anchor
+const TOP = -Math.PI / 2;   // no-go anchor
+
+const wedges: Array<{
+  start: number; end: number; key: ZoneKey; label: string; mid: number;
+}> = [
+  // Empopada — 90° wide, centered at bottom (wind-toward direction)
+  { key: "down",  label: "Empopada", start: BOTTOM - D(45), end: BOTTOM + D(45), mid: BOTTOM },
+
+  // Largo — 35° wide on each side (broad reach)
+  { key: "broad", label: "Largo",    start: BOTTOM - D(80), end: BOTTOM - D(45), mid: BOTTOM - D(62.5) },
+  { key: "broad", label: "Largo",    start: BOTTOM + D(45), end: BOTTOM + D(80), mid: BOTTOM + D(62.5) },
+
+  // Través — 20° wide on each side (beam reach)
+  { key: "beam",  label: "Través",   start: BOTTOM - D(100), end: BOTTOM - D(80),  mid: BOTTOM - D(90) },
+  { key: "beam",  label: "Través",   start: BOTTOM + D(80),  end: BOTTOM + D(100), mid: BOTTOM + D(90) },
+
+  // Ceñida — 40° wide on each side (close reach / close-hauled)
+  { key: "close", label: "Ceñida",   start: BOTTOM - D(140), end: BOTTOM - D(100), mid: BOTTOM - D(120) },
+  { key: "close", label: "Ceñida",   start: BOTTOM + D(100), end: BOTTOM + D(140), mid: BOTTOM + D(120) },
+
+  // No-go — 80° wide, centered at top
+  { key: "nogo",  label: "No-go",    start: TOP - D(40),     end: TOP + D(40),     mid: TOP },
+];
+```
+
+This makes the **bow** (which sits at local +x = compass-right after rotation) land precisely in the través wedge at heading 0 (beam reach) — matching the initial game state. As the boat heads up, the bow sweeps into ceñida, then no-go; as it bears away, into largo, then empopada. The active-zone highlight (already keyed off `pointOfSailZone(s.heading)`) stays in sync because it now uses the same `angleToWind` thresholds.
+
+### Tick marks
+
+The 8-tick loop becomes 10 ticks at the new boundaries (45, 80, 100, 140 mirrored on both sides + the anchors 0/180):
+
+```ts
+const tickAngles = [45, 80, 100, 140].flatMap((d) => [D(d), -D(d)])
+  .concat([0, Math.PI]) // bow & stern axis tick — empopada/no-go anchors
+  .map((a) => BOTTOM + a > Math.PI ? BOTTOM + a - 2 * Math.PI : BOTTOM + a);
+```
+
+Simpler equivalent: just iterate the `wedges` array and stroke a tick at each wedge `start` (deduped). That avoids the redundant-loop bug currently in lines 597–600.
+
+### Label rendering
+
+Loop unchanged, just walks the new wedges. Labels are deduped by `key` so each zone name is drawn once at its `mid`. Active highlight stronger color — same as today.
+
+## 3. Why this matches the spec
+
+- **Angle math**: `angleToWind` is computed and used directly. No `intoWind = 180 − …` anywhere in the new compass code. (The local `computeSpeed` keeps internal naming for now, but the user's spec is about the compass — physics behavior is unchanged.)
+- **Definitions**: 0° → empopada, 90° → través, 180° → no-go. Confirmed by the wedge anchors.
+- **Zone thresholds**: exactly the user's table.
+- **Compass display**: highlight is driven by the same thresholds as the geometry → label, wedge fill, and reality always agree.
+- **Rotation**: `ctx.rotate(heading)` line is kept as-is. Wind field is unaffected.
 
 ## Out of scope
 
-- Physics, compass, boat, wake, controls — all untouched.
-- No new files, no new dependencies, no token additions.
+- No physics changes (`computeSpeed`, gust model, wobble — untouched).
+- No wind field, boat, wake, or control changes.
+- The orphan `src/lib/sailing/physics.ts` (not imported anywhere) is left alone.

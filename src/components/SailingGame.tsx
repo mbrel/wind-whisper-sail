@@ -56,14 +56,14 @@ function createInitialState(width: number, height: number): GameState {
 }
 
 // Wind blows downward → wind direction vector = (0, +1).
-// angleOffWind returns the angle between the boat's heading vector and the
-// direction the wind is blowing TOWARD. 0° = sailing dead downwind (with the
-// wind). 180° = sailing straight into the wind. Beam reach = 90°.
-function angleOffWind(heading: number): number {
+// angleToWind returns the angle (0–180°) between the boat's heading vector and
+// the direction the wind is blowing TOWARD.
+//   0°   = sailing dead downwind (with the wind, empopada)
+//   90°  = beam reach (través)
+//   180° = pointing straight into the wind (no-go)
+function angleToWind(heading: number): number {
   const rad = (heading * Math.PI) / 180;
-  // heading vector dotted with wind direction (0, 1) → sin(heading) (since
-  // canvas y grows down and heading 0 = +x). Actually: (cos h, sin h) · (0, 1) = sin h.
-  // Angle between them = acos(sin h).
+  // bow = (cos h, sin h),  wind-toward = (0, 1)  →  dot = sin h
   const dot = Math.sin(rad);
   return (Math.acos(Math.max(-1, Math.min(1, dot))) * 180) / Math.PI;
 }
@@ -74,7 +74,7 @@ function computeSpeed(
   windStrength: number,
 ): number {
   // intoWind: 0 = downwind (wind from behind), 180 = into the wind.
-  const intoWind = 180 - angleOffWind(heading);
+  const intoWind = 180 - angleToWind(heading);
 
   // 1. Heading efficiency — peaks at beam reach (90°), zero in no-go zone.
   let headingEff: number;
@@ -241,7 +241,7 @@ export function SailingGame() {
 
         // Stability wobble: when overpowered with bad trim, the boat heading
         // gets visibly pushed around (luffing / heeling cue without text).
-        const intoWindNow = 180 - angleOffWind(s.heading);
+        const intoWindNow = 180 - angleToWind(s.heading);
         const baseOptNow = Math.max(8, Math.min(80, intoWindNow * 0.5));
         const optNow = baseOptNow + (s.windStrength - 1.0) * 25;
         const trimErrNow = Math.abs(s.sailAngle - optNow);
@@ -518,23 +518,21 @@ function draw(
   drawBoat(ctx, s);
 }
 
-// Six points of sail relative to wind (wind blows toward +y).
-// Returns index 0..5 for: no-go, close-hauled, beam, broad, downwind, (mirror handled).
-type ZoneKey = "nogo" | "close" | "beam" | "broad" | "down";
+// Five points of sail keyed off `angleToWind` directly.
+//   0–45    → empopada (downwind)
+//   45–80   → largo (broad reach)
+//   80–100  → través (beam reach)
+//   100–140 → ceñida (close reach / close-hauled)
+//   140–180 → no-go zone
+type ZoneKey = "down" | "broad" | "beam" | "close" | "nogo";
 
 function pointOfSailZone(headingDeg: number): ZoneKey {
-  // Angle between boat heading and wind direction (+y = 90° in canvas coords).
-  // Heading 0 = +x (right). Wind dir = 90°. Diff to wind = |heading - 90|.
-  const h = ((headingDeg % 360) + 360) % 360;
-  let diff = Math.abs(h - 90);
-  if (diff > 180) diff = 360 - diff;
-  // diff = 0 → sailing dead downwind (with the wind). diff = 180 → into wind.
-  const intoWind = 180 - diff; // 0 = downwind, 180 = into wind
-  if (intoWind >= 157.5) return "nogo";
-  if (intoWind >= 112.5) return "close";
-  if (intoWind >= 67.5) return "beam";
-  if (intoWind >= 22.5) return "broad";
-  return "down";
+  const a = angleToWind(headingDeg);
+  if (a < 45) return "down";
+  if (a < 80) return "broad";
+  if (a <= 100) return "beam";
+  if (a <= 140) return "close";
+  return "nogo";
 }
 
 function drawCompass(ctx: CanvasRenderingContext2D, s: GameState) {
@@ -550,28 +548,37 @@ function drawCompass(ctx: CanvasRenderingContext2D, s: GameState) {
   // The wind field (drawn earlier) stays world-fixed.
   ctx.rotate((s.heading * Math.PI) / 180);
 
-  // Wedges. Angles in canvas coords: 0 = +x (right), PI/2 = +y (down = wind dir).
-  // Wind comes from top, so "toward wind" = -y = -PI/2 (top).
-  // Define wedges centered at the top (no-go) and going around.
-  // We'll use wedge centers at angles measured from +x:
-  //   no-go top:        -PI/2  (±22.5°)
-  //   close upper-l/r:  -PI/2 ± 45°  (±22.5°)
-  //   beam left/right:   PI    /  0    (±22.5°)  → actually ±90° from top
-  //   broad lower-l/r:   PI/2 ± 45°
-  //   downwind bottom:   PI/2  (±22.5°)
-  const seg = (Math.PI / 180) * 22.5;
-  const wedges: Array<{ start: number; end: number; key: ZoneKey; label: string; mid: number }> = [
-    { start: -Math.PI / 2 - seg, end: -Math.PI / 2 + seg, key: "nogo", label: "No-go", mid: -Math.PI / 2 },
-    { start: -Math.PI / 2 + seg, end: -Math.PI / 2 + 3 * seg, key: "close", label: "Ceñida", mid: -Math.PI / 2 + 2 * seg },
-    { start: -Math.PI / 2 - 3 * seg, end: -Math.PI / 2 - seg, key: "close", label: "Ceñida", mid: -Math.PI / 2 - 2 * seg },
-    { start: -Math.PI / 2 + 3 * seg, end: -Math.PI / 2 + 5 * seg, key: "beam", label: "Través", mid: 0 },
-    { start: -Math.PI / 2 - 5 * seg, end: -Math.PI / 2 - 3 * seg, key: "beam", label: "Través", mid: Math.PI },
-    { start: Math.PI / 2 - 3 * seg, end: Math.PI / 2 - seg, key: "broad", label: "Largo", mid: Math.PI / 2 - 2 * seg },
-    { start: Math.PI / 2 + seg, end: Math.PI / 2 + 3 * seg, key: "broad", label: "Largo", mid: Math.PI / 2 + 2 * seg },
-    { start: Math.PI / 2 - seg, end: Math.PI / 2 + seg, key: "down", label: "Empopada", mid: Math.PI / 2 },
+  // Wedge layout (in the un-rotated frame, heading = 0):
+  //   bow points to local +x (right). Wind blows toward local +y (down).
+  //   So local +π/2 (BOTTOM) = wind-toward direction → empopada (downwind)
+  //      local -π/2 (TOP)    = wind-from direction   → no-go zone
+  //   Each wedge's angular width matches its angleToWind range exactly.
+  const D = (deg: number) => (deg * Math.PI) / 180;
+  const BOTTOM = Math.PI / 2; // empopada anchor
+  const TOP = -Math.PI / 2; // no-go anchor
+  const wedges: Array<{
+    start: number;
+    end: number;
+    key: ZoneKey;
+    label: string;
+    mid: number;
+  }> = [
+    // Empopada — 90° wide, centered on wind-toward direction
+    { key: "down", label: "Empopada", start: BOTTOM - D(45), end: BOTTOM + D(45), mid: BOTTOM },
+    // Largo — 35° wide on each side (broad reach, 45–80°)
+    { key: "broad", label: "Largo", start: BOTTOM - D(80), end: BOTTOM - D(45), mid: BOTTOM - D(62.5) },
+    { key: "broad", label: "Largo", start: BOTTOM + D(45), end: BOTTOM + D(80), mid: BOTTOM + D(62.5) },
+    // Través — 20° wide on each side (beam reach, 80–100°)
+    { key: "beam", label: "Través", start: BOTTOM - D(100), end: BOTTOM - D(80), mid: BOTTOM - D(90) },
+    { key: "beam", label: "Través", start: BOTTOM + D(80), end: BOTTOM + D(100), mid: BOTTOM + D(90) },
+    // Ceñida — 40° wide on each side (close reach, 100–140°)
+    { key: "close", label: "Ceñida", start: BOTTOM - D(140), end: BOTTOM - D(100), mid: BOTTOM - D(120) },
+    { key: "close", label: "Ceñida", start: BOTTOM + D(100), end: BOTTOM + D(140), mid: BOTTOM + D(120) },
+    // No-go — 80° wide, centered opposite wind-toward (140–180°)
+    { key: "nogo", label: "No-go", start: TOP - D(40), end: TOP + D(40), mid: TOP },
   ];
 
-  // Fill wedges (active ones a bit stronger)
+  // Fill wedges (active one rendered a touch stronger).
   for (const w of wedges) {
     const isActive = w.key === active;
     ctx.beginPath();
@@ -591,15 +598,16 @@ function drawCompass(ctx: CanvasRenderingContext2D, s: GameState) {
   ctx.lineWidth = 1;
   ctx.stroke();
 
-  // Radial tick marks at wedge boundaries
+  // Radial tick marks at every wedge boundary (deduped).
   ctx.strokeStyle = "oklch(0.35 0.05 240 / 0.15)";
   ctx.lineWidth = 1;
-  for (let i = 0; i < 8; i++) {
-    const a = -Math.PI / 2 + (i * 2 - 1) * seg + seg; // boundaries every 45°
-    // Simpler: just draw 8 ticks every 45°
+  const tickSet = new Set<number>();
+  for (const w of wedges) {
+    tickSet.add(Math.round(w.start * 1e4));
+    tickSet.add(Math.round(w.end * 1e4));
   }
-  for (let i = 0; i < 8; i++) {
-    const a = -Math.PI / 2 + seg + i * (Math.PI / 4);
+  for (const key of tickSet) {
+    const a = key / 1e4;
     ctx.beginPath();
     ctx.moveTo(Math.cos(a) * (R - 6), Math.sin(a) * (R - 6));
     ctx.lineTo(Math.cos(a) * R, Math.sin(a) * R);
