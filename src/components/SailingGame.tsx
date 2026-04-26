@@ -349,11 +349,15 @@ function draw(
   ctx.fillStyle = "oklch(0.88 0.05 220)";
   ctx.fillRect(0, 0, w, h);
 
+  // Flowing wind streams covering the whole water surface (drawn before
+  // dot grid / coast so they read as part of the water itself).
+  drawWindField(ctx, w, h, s);
+
   // Coastline (flat sand shapes hugging the edges, no overlap with circuit)
   drawCoast(ctx, w, h);
 
   // Subtle dot grid
-  ctx.fillStyle = "oklch(0.96 0.02 220 / 0.5)";
+  ctx.fillStyle = "oklch(0.96 0.02 220 / 0.35)";
   const step = 36;
   for (let x = step / 2; x < w; x += step) {
     for (let y = step / 2; y < h; y += step) {
@@ -362,9 +366,6 @@ function draw(
       ctx.fill();
     }
   }
-
-  // Flowing wind streams (replaces the old top-screen arrow)
-  drawWindField(ctx, w, h, s);
 
   // Faint dashed guide path through all waypoints in order
   ctx.save();
