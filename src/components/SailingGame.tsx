@@ -8,7 +8,7 @@ import { useEffect, useRef, useState } from "react";
 
 const TURN_RATE = 60; // deg/sec
 const TRIM_RATE = 60; // deg/sec
-const MAX_SPEED_PXPS = 160;
+const MAX_SPEED_PXPS = 60;
 const FINISH_RADIUS = 36;
 const OPTIMAL_SAIL = 45; // for a beam reach with wind from abeam
 
