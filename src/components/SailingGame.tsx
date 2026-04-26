@@ -214,8 +214,17 @@ export function SailingGame() {
   }, []);
 
   return (
-    <div className="relative h-screen w-screen overflow-hidden bg-[oklch(0.92_0.04_220)]">
+    <div
+      className="relative h-screen w-screen overflow-hidden bg-[oklch(0.92_0.04_220)]"
+      onClick={() => canvasRef.current?.focus()}
+    >
       <canvas ref={canvasRef} className="absolute inset-0" />
+
+      {needsFocus && !finished && (
+        <div className="pointer-events-none absolute bottom-4 left-1/2 -translate-x-1/2 rounded-full bg-foreground/70 px-3 py-1 text-xs text-background">
+          Click to play — use arrow keys
+        </div>
+      )}
 
       {finished && (
         <div className="absolute inset-0 flex items-center justify-center bg-background/50 backdrop-blur-sm">
