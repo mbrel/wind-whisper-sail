@@ -1,82 +1,70 @@
-## Make wind gusts produce clear, visible cause-effect
+## Flowing wind streams replacing the static arrow
 
-Single function rewrite inside `src/components/SailingGame.tsx`: replace `computeSpeed` with a clean three-factor model. No other files or behavior touched.
+Single change inside `src/components/SailingGame.tsx`. Replaces the small top-of-screen wind arrow with full-canvas, continuously animated, curved wind streams. Wake/sail/compass all stay as-is.
 
-### Problem with the current model
+### 1. New helper `drawWindField(ctx, w, h, s)`
 
-`computeSpeed` measures how far the heading is from "0° (due east)" and penalizes everything else. That worked for the original A→B beam-reach drill, but on the new circuit:
-- B→C (broad reach, heading ≈ +45°) → `beamFactor ≈ 0.36` → boat crawls.
-- C→D (close-hauled, heading ≈ -55°) → `beamFactor ≈ 0.21` → boat barely moves.
+Called from `draw()` BEFORE the dot grid (so streams sit just above the water but below everything else — coast, waypoints, wake, boat). The existing `drawWindArrow` call is removed.
 
-That hides the wind effect entirely (wind multiplier is dwarfed by the heading penalty). It also means there is no "overpowered" penalty: a gust ALWAYS speeds you up, even with a badly tight sail.
+Signature: takes canvas size and the full game state (so it can read `s.windStrength` and `s.windPhase`, which we already update each frame).
 
-### New model: `speed = base × wind × trim × heading`
+### 2. Stream layout
+
+A fixed grid of stream "lanes" arranged across the screen, each lane scrolling its own curve downward (wind blows ↓). To make the field feel organic and not like a regular grid:
+
+- Number of lanes scales with `windStrength`:
+  - Base 12 lanes at wind 1.0, mapped to 8–18 across the 0.8–1.2 range.
+- Lanes are distributed across the width with a slight pseudo-random horizontal jitter derived from the lane index (deterministic, no `Math.random()` per frame).
+- Each lane has its own phase offset so curves don't all undulate in sync.
+
+### 3. Per-lane curve
+
+Each lane is a vertical Bezier-like polyline drawn from `y = -40` to `y = h + 40` (so it bleeds off both edges and the loop is invisible). The horizontal offset along the lane is a sine wave, giving a soft S-curve:
 
 ```ts
-function computeSpeed(heading, sailAngle, windStrength) {
-  // 1. Angle off the wind: 0° = bow into wind, 180° = dead downwind.
-  //    Wind blows toward +y, so heading-to-wind = angle between heading vector
-  //    and +y axis.
-  const intoWind = angleOffWind(heading); // 0..180
-
-  // 2. Heading efficiency — peaks at beam reach (90°), zero in no-go.
-  let headingEff;
-  if (intoWind < 40)        headingEff = 0;                     // no-go
-  else if (intoWind < 90)   headingEff = (intoWind - 40) / 50;  // close-hauled → beam
-                                                                // 0 .. 1.0
-  else if (intoWind < 135)  headingEff = 1.0 - (intoWind - 90) / 90 * 0.15;
-                                                                // beam → broad: 1.0 .. 0.85
-  else                      headingEff = 0.85 - (intoWind - 135) / 45 * 0.25;
-                                                                // broad → downwind: 0.85 .. 0.6
-
-  // 3. Optimal sail per point of sail (roughly half the angle off the wind),
-  //    further eased in stronger wind. This is what the player must chase.
-  const baseOptimal = Math.max(8, Math.min(80, intoWind * 0.5));
-  const optimalSail = baseOptimal + (windStrength - 1.0) * 25;
-
-  const trimError = Math.abs(sailAngle - optimalSail);
-  // Symmetric falloff but slower than before so the "good band" is feelable.
-  let trimEff = Math.max(0, 1 - trimError / 35);
-
-  // 4. KEY LEARNING: overpowered penalty.
-  //    When wind is strong AND sail is tighter than optimal, efficiency drops
-  //    extra — a gust on a tight sail makes you slower, not faster.
-  if (windStrength > 1.0 && sailAngle < optimalSail) {
-    const overGust = windStrength - 1.0;          // 0..0.2
-    const tooTight = (optimalSail - sailAngle) / 30; // how far below optimal
-    trimEff *= Math.max(0.4, 1 - overGust * tooTight * 4);
-  }
-  //    And underpowered penalty: in a lull with the sail too open, you stall.
-  if (windStrength < 1.0 && sailAngle > optimalSail) {
-    const lull = 1.0 - windStrength;              // 0..0.2
-    const tooLoose = (sailAngle - optimalSail) / 30;
-    trimEff *= Math.max(0.4, 1 - lull * tooLoose * 4);
-  }
-
-  // 5. Final speed (normalized 0..1+, clamped at 1).
-  return Math.min(1, headingEff * trimEff * windStrength);
-}
+x(y) = laneX + Math.sin((y * 0.012) + lane.phase + s.windPhase * speedFactor) * amplitude
 ```
 
-A small helper `angleOffWind(heading)` computes the angle between the heading vector and the wind direction (+y), returning 0..180.
+- `amplitude ≈ 14 px` (subtle waviness).
+- `speedFactor` is driven by `windStrength` — stronger wind makes the curves visibly scroll downward faster. We achieve scrolling by adding `s.windPhase * speedFactor` into the sine argument so existing wave humps drift downward over time.
 
-### What the player will feel
+To make scrolling actually move the visual humps along the curve, we offset the y-sample by `(s.windPhase * scrollSpeed) % 60` and draw the curve as a polyline of ~24 segments.
 
-- **Beam reach (A→B)**, sail at ~45°, wind 1.0 → speed ≈ 1.0 → long wake.
-- **Same leg, gust to 1.2**, sail unchanged at 45° (now too tight for the gust whose optimal is ~50°) → trim drops to ~0.85, then the overpowered penalty knocks it further → boat momentarily slows or stays flat. **Player learns: ease the sail.**
-- **Player presses Right** to ease to ~52° → trimEff snaps back to 1.0 × wind 1.2 → speed jumps to peak → wake visibly grows.
-- **Lull to 0.8** with the sail still at 52° → underpowered penalty kicks in → wake shortens. **Player learns: trim back in.**
-- **Broad reach (B→C)**, intoWind ≈ 135°, optimal sail ~67° → with sail still at 45° (too tight) the player gets visible underperformance until they ease.
-- **Close-hauled (C→D)**, intoWind ≈ 55°, optimal sail ~27° → sail must be trimmed in hard.
+`scrollSpeed`: `40 + windStrength * 90` px/sec equivalent. (Stronger gust → faster scroll.)
 
-Everything else (wake rendering, gust oscillation, sail visuals, compass) already responds to `s.speed`, so nothing else needs to change. The wake will naturally:
-- lengthen on strong wind + good trim,
-- shorten on strong wind + bad trim (overpowered),
-- stay medium on weak wind + good trim,
-- collapse on weak wind + bad trim.
+### 4. Per-lane stroke style (intensity feedback)
+
+Map `windStrength` (0.8..1.2) to a normalized `t = (windStrength - 0.8) / 0.4` (0..1):
+
+- `lineWidth = 0.6 + t * 1.6` (thinner in lulls, thicker in gusts)
+- `alpha = 0.10 + t * 0.22` (more transparent in lulls)
+- `strokeStyle = oklch(0.45 0.06 230 / alpha)` — cool blue-grey, blending into the water.
+
+`lineCap = "round"`, `lineJoin = "round"`.
+
+### 5. Arrowheads along the curves
+
+Every ~140 px along each curve, draw a tiny chevron pointing downward and tangent to the curve at that point. Two short strokes from the chevron point: `(-3, -5)` and `(+3, -5)` rotated to match the local tangent. Same color/alpha as the curve.
+
+The arrowhead positions also scroll downward over time (offset by the same `s.windPhase * scrollSpeed`) so the chevrons clearly travel with the wind. This is the single most effective cue for "the wind is blowing this way and at this speed".
+
+### 6. Gust pulse layer (optional but cheap)
+
+Layer 3 extra "gust streak" polylines that only appear when `windStrength > 1.05`, with opacity ramping in linearly between 1.05 and 1.2. These are slightly thicker (lineWidth 1.6), more saturated, and shorter (only span 60% of the screen height) — they read as a passing gust front when wind spikes, then fade away in lulls. Pure visual gravy; no logic interaction.
+
+### 7. Cleanup
+
+- Delete the old `drawWindArrow` function and its call site.
+- The "WIND" text label goes away with it — the streams are self-explanatory and a label would violate the "no text" preference established in the gust mechanic memory.
+
+### Why this works
+
+- **Direction**: every chevron and curve points down. Unmistakable.
+- **Strength**: density (lane count), thickness, opacity, and scroll speed all scale with `windStrength` simultaneously — multiple redundant cues so even peripheral vision picks up gusts.
+- **Gusts**: the optional pulse layer + faster scroll + denser lines + brighter chevrons all spike together when `windStrength` momentarily crosses ~1.1, giving a clear "a gust just hit" moment.
 
 ### Out of scope
 
-- No state changes, no new mechanics, no UI, no text feedback.
-- No changes to the gust oscillation itself (already 0.8..1.2 smooth sine).
-- No changes to drawing functions.
+- No state changes (`windStrength`/`windPhase` already exist and update).
+- No physics changes, no compass/sail/wake changes.
+- No text labels.
