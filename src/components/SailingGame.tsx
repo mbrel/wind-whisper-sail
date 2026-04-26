@@ -149,6 +149,12 @@ export function SailingGame() {
           s.sailAngle = Math.min(MAX_SAIL, s.sailAngle + TRIM_RATE * dt);
         }
 
+        // Rudder visual: target from steering input, eased back to 0 on release.
+        let rudderTarget = 0;
+        if (keysRef.current.has("ArrowUp")) rudderTarget = -15;
+        if (keysRef.current.has("ArrowDown")) rudderTarget = 15;
+        s.rudderAngle += (rudderTarget - s.rudderAngle) * Math.min(1, dt * 8);
+
         // Speed
         const target = computeSpeed(s.heading, s.sailAngle);
         s.speed += (target - s.speed) * Math.min(1, dt * 3);
