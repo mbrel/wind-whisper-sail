@@ -73,6 +73,7 @@ export function SailingGame() {
   const stateRef = useRef<GameState | null>(null);
   const keysRef = useRef<Set<string>>(new Set());
   const [finished, setFinished] = useState(false);
+  const [needsFocus, setNeedsFocus] = useState(true);
 
   const resetGame = () => {
     const canvas = canvasRef.current;
@@ -118,6 +119,19 @@ export function SailingGame() {
     };
     window.addEventListener("keydown", onKeyDown);
     window.addEventListener("keyup", onKeyUp);
+    canvas.addEventListener("keydown", onKeyDown);
+    canvas.addEventListener("keyup", onKeyUp);
+
+    // Make canvas focusable and grab focus so arrow keys reach the iframe.
+    canvas.tabIndex = 0;
+    canvas.style.outline = "none";
+    const tryFocus = () => {
+      canvas.focus();
+      if (document.activeElement === canvas) setNeedsFocus(false);
+    };
+    tryFocus();
+    canvas.addEventListener("pointerdown", tryFocus);
+    canvas.addEventListener("focus", () => setNeedsFocus(false));
 
     let raf = 0;
     let last = performance.now();
@@ -200,8 +214,17 @@ export function SailingGame() {
   }, []);
 
   return (
-    <div className="relative h-screen w-screen overflow-hidden bg-[oklch(0.92_0.04_220)]">
+    <div
+      className="relative h-screen w-screen overflow-hidden bg-[oklch(0.92_0.04_220)]"
+      onClick={() => canvasRef.current?.focus()}
+    >
       <canvas ref={canvasRef} className="absolute inset-0" />
+
+      {needsFocus && !finished && (
+        <div className="pointer-events-none absolute bottom-4 left-1/2 -translate-x-1/2 rounded-full bg-foreground/70 px-3 py-1 text-xs text-background">
+          Click to play — use arrow keys
+        </div>
+      )}
 
       {finished && (
         <div className="absolute inset-0 flex items-center justify-center bg-background/50 backdrop-blur-sm">
@@ -259,8 +282,8 @@ function draw(
   drawWindArrow(ctx, w / 2, 50);
 
   // Markers A and B
-  drawMarker(ctx, s.start.x, s.start.y, "oklch(0.7 0.15 145)", "A");
-  drawMarker(ctx, s.finish.x, s.finish.y, "oklch(0.55 0.2 25)", "B");
+  drawMarker(ctx, s.start.x, s.start.y, "oklch(0.18 0.01 240)", "A");
+  drawMarker(ctx, s.finish.x, s.finish.y, "oklch(0.18 0.01 240)", "B");
 
   // Wake (behind boat)
   drawWake(ctx, s);

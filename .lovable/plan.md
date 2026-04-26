@@ -1,42 +1,24 @@
-## Add subtle rudder/tiller indicator
+## Fix: keys not registering + recolor A/B markers
 
-Three small edits inside `src/components/SailingGame.tsx`. No other files touched.
+Two small fixes inside `src/components/SailingGame.tsx`.
 
-### 1. State
+### 1. Why keys appear "dead"
 
-Add `rudderAngle: number` to `GameState` (degrees, signed; 0 = centered). Initialize to `0` in `createInitialState`.
+The game listens for arrow keys on `window`, but inside the live preview iframe `window` only receives events when the iframe has focus. After a hot reload (or first load), focus often sits on the parent page, so arrow keys do nothing and nothing visibly changes (rudder stays centered, sail doesn't trim, boat doesn't turn).
 
-### 2. Update loop
+**Fix:**
+- Render the `<canvas>` with `tabIndex={0}` and an explicit outline-none style so it is focusable.
+- Auto-focus the canvas on mount and on click anywhere inside the game container.
+- Keep the existing `window` listeners (they work once the iframe is focused), and additionally call `canvas.focus()` whenever the container is clicked, guaranteeing focus after any interaction.
+- Add a tiny visual "Click to play" hint absolutely-positioned in a corner that disappears once the canvas has been focused — pure UX safety net so the user knows to click into the game.
 
-Inside the existing per-frame block (where keys are read), drive a target rudder angle from input:
-- ArrowUp pressed → target = `-15°` (orzar / head up)
-- ArrowDown pressed → target = `+15°` (arribar / bear away)
-- Neither → target = `0°` (snaps back to center)
+### 2. Recolor A and B markers
 
-Smooth `s.rudderAngle` toward the target with the same easing pattern already used for `s.speed`:
-
-```ts
-s.rudderAngle += (target - s.rudderAngle) * Math.min(1, dt * 8);
-```
-
-Boat heading still changes at `TURN_RATE` exactly as today — the rudder is purely visual.
-
-### 3. Drawing (in `drawBoat`, after the hull, BEFORE the sail)
-
-Add a small tiller line at the stern, drawn in the boat's local space so it rotates with the hull:
-
-- Pivot at the stern point of the hull (around local `x = -22`).
-- Length ~14 px, line width ~1.5 px.
-- Color: muted hull-stroke tone with reduced opacity (`oklch(0.35 0.05 240 / 0.55)`) so it reads as secondary to the sail.
-- Rotate by `rudderAngle` around the pivot. Since the line points further aft (-x), a positive angle swings the tip toward local +y (and vice-versa) — visually distinct from the much larger leeward sail.
-- Tiny dot (~1.5 px) at the pivot to anchor it.
-
-### Why this reads correctly
-
-- Placed at the stern, aligned with the hull centerline → cannot be confused with the leeward triangular sail at the mast.
-- Small length + reduced opacity keeps it secondary in the visual hierarchy.
-- Snaps back to zero when keys are released, so it clearly communicates "input being applied right now" rather than a persistent state.
+In `drawMarker` calls inside `draw()`:
+- A: change from `oklch(0.7 0.15 145)` (green) → `oklch(0.18 0.01 240)` (almost black, slight cool tint).
+- B: change from `oklch(0.55 0.2 25)` (red) → `oklch(0.18 0.01 240)` (same almost-black).
+- The `"A"`/`"B"` labels stay white so they remain readable on the dark circles.
 
 ### Out of scope
 
-- No physics changes, no effect on speed or turning rate, no compass/sail changes.
+- No changes to physics, sail logic, compass, or rudder behavior.
