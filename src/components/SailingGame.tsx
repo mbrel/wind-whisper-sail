@@ -378,7 +378,7 @@ function TouchControls({
 
   return (
     <div
-      className="pointer-events-none absolute inset-x-0 bottom-0 hidden md:hidden [@media(pointer:coarse)]:flex max-md:flex items-end justify-between p-4 pb-6"
+      className="pointer-events-none absolute inset-x-0 bottom-0 flex md:hidden [@media(pointer:fine)_and_(min-width:768px)]:hidden items-end justify-between p-4 pb-6"
       style={{ touchAction: "none" }}
     >
       {/* Sail trim — left */}
