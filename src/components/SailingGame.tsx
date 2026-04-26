@@ -193,7 +193,7 @@ export function SailingGame() {
         if (s.speed > 0.05) {
           s.wake.push({ x: s.boat.x, y: s.boat.y, t: 0 });
         }
-        const wakeLifetime = 0.4 + s.speed * 1.6; // longer when faster
+        const wakeLifetime = 0.3 + s.speed * 2.4; // longer when faster
         for (const p of s.wake) p.t += dt;
         s.wake = s.wake.filter((p) => p.t < wakeLifetime);
 
