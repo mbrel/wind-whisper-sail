@@ -256,8 +256,116 @@ function draw(
   // Wake (behind boat)
   drawWake(ctx, s);
 
+  // Compass overlay (under boat)
+  drawCompass(ctx, s);
+
   // Boat
   drawBoat(ctx, s);
+}
+
+// Six points of sail relative to wind (wind blows toward +y).
+// Returns index 0..5 for: no-go, close-hauled, beam, broad, downwind, (mirror handled).
+type ZoneKey = "nogo" | "close" | "beam" | "broad" | "down";
+
+function pointOfSailZone(headingDeg: number): ZoneKey {
+  // Angle between boat heading and wind direction (+y = 90° in canvas coords).
+  // Heading 0 = +x (right). Wind dir = 90°. Diff to wind = |heading - 90|.
+  const h = ((headingDeg % 360) + 360) % 360;
+  let diff = Math.abs(h - 90);
+  if (diff > 180) diff = 360 - diff;
+  // diff = 0 → sailing dead downwind (with the wind). diff = 180 → into wind.
+  const intoWind = 180 - diff; // 0 = downwind, 180 = into wind
+  if (intoWind >= 157.5) return "nogo";
+  if (intoWind >= 112.5) return "close";
+  if (intoWind >= 67.5) return "beam";
+  if (intoWind >= 22.5) return "broad";
+  return "down";
+}
+
+function drawCompass(ctx: CanvasRenderingContext2D, s: GameState) {
+  const cx = s.boat.x;
+  const cy = s.boat.y;
+  const R = 78;
+  const active = pointOfSailZone(s.heading);
+
+  ctx.save();
+  ctx.translate(cx, cy);
+
+  // Wedges. Angles in canvas coords: 0 = +x (right), PI/2 = +y (down = wind dir).
+  // Wind comes from top, so "toward wind" = -y = -PI/2 (top).
+  // Define wedges centered at the top (no-go) and going around.
+  // We'll use wedge centers at angles measured from +x:
+  //   no-go top:        -PI/2  (±22.5°)
+  //   close upper-l/r:  -PI/2 ± 45°  (±22.5°)
+  //   beam left/right:   PI    /  0    (±22.5°)  → actually ±90° from top
+  //   broad lower-l/r:   PI/2 ± 45°
+  //   downwind bottom:   PI/2  (±22.5°)
+  const seg = (Math.PI / 180) * 22.5;
+  const wedges: Array<{ start: number; end: number; key: ZoneKey; label: string; mid: number }> = [
+    { start: -Math.PI / 2 - seg, end: -Math.PI / 2 + seg, key: "nogo", label: "No-go", mid: -Math.PI / 2 },
+    { start: -Math.PI / 2 + seg, end: -Math.PI / 2 + 3 * seg, key: "close", label: "Ceñida", mid: -Math.PI / 2 + 2 * seg },
+    { start: -Math.PI / 2 - 3 * seg, end: -Math.PI / 2 - seg, key: "close", label: "Ceñida", mid: -Math.PI / 2 - 2 * seg },
+    { start: -Math.PI / 2 + 3 * seg, end: -Math.PI / 2 + 5 * seg, key: "beam", label: "Través", mid: 0 },
+    { start: -Math.PI / 2 - 5 * seg, end: -Math.PI / 2 - 3 * seg, key: "beam", label: "Través", mid: Math.PI },
+    { start: Math.PI / 2 - 3 * seg, end: Math.PI / 2 - seg, key: "broad", label: "Largo", mid: Math.PI / 2 - 2 * seg },
+    { start: Math.PI / 2 + seg, end: Math.PI / 2 + 3 * seg, key: "broad", label: "Largo", mid: Math.PI / 2 + 2 * seg },
+    { start: Math.PI / 2 - seg, end: Math.PI / 2 + seg, key: "down", label: "Empopada", mid: Math.PI / 2 },
+  ];
+
+  // Fill wedges (active ones a bit stronger)
+  for (const w of wedges) {
+    const isActive = w.key === active;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.arc(0, 0, R, w.start, w.end);
+    ctx.closePath();
+    ctx.fillStyle = isActive
+      ? "oklch(0.55 0.1 220 / 0.14)"
+      : "oklch(0.55 0.05 220 / 0.05)";
+    ctx.fill();
+  }
+
+  // Outer circle
+  ctx.beginPath();
+  ctx.arc(0, 0, R, 0, Math.PI * 2);
+  ctx.strokeStyle = "oklch(0.35 0.05 240 / 0.22)";
+  ctx.lineWidth = 1;
+  ctx.stroke();
+
+  // Radial tick marks at wedge boundaries
+  ctx.strokeStyle = "oklch(0.35 0.05 240 / 0.15)";
+  ctx.lineWidth = 1;
+  for (let i = 0; i < 8; i++) {
+    const a = -Math.PI / 2 + (i * 2 - 1) * seg + seg; // boundaries every 45°
+    // Simpler: just draw 8 ticks every 45°
+  }
+  for (let i = 0; i < 8; i++) {
+    const a = -Math.PI / 2 + seg + i * (Math.PI / 4);
+    ctx.beginPath();
+    ctx.moveTo(Math.cos(a) * (R - 6), Math.sin(a) * (R - 6));
+    ctx.lineTo(Math.cos(a) * R, Math.sin(a) * R);
+    ctx.stroke();
+  }
+
+  // Labels (one per zone, deduped by key)
+  ctx.font = "9px ui-sans-serif, system-ui";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  const seen = new Set<ZoneKey>();
+  const labelR = R - 14;
+  for (const w of wedges) {
+    if (seen.has(w.key)) continue;
+    seen.add(w.key);
+    const isActive = w.key === active;
+    ctx.fillStyle = isActive
+      ? "oklch(0.3 0.08 240 / 0.75)"
+      : "oklch(0.3 0.05 240 / 0.45)";
+    const lx = Math.cos(w.mid) * labelR;
+    const ly = Math.sin(w.mid) * labelR;
+    ctx.fillText(w.label, lx, ly);
+  }
+
+  ctx.restore();
 }
 
 function drawMarker(
