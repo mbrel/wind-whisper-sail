@@ -17,6 +17,7 @@ interface GameState {
   boat: { x: number; y: number };
   heading: number; // degrees, 0 = facing right (+x)
   sailAngle: number; // 0 (centered) .. 90 (fully eased)
+  rudderAngle: number; // degrees, signed; 0 = centered. Visual only.
   speed: number; // 0..1 normalized
   start: { x: number; y: number };
   finish: { x: number; y: number };
@@ -32,6 +33,7 @@ function createInitialState(width: number, height: number): GameState {
     boat: { ...start },
     heading: 0,
     sailAngle: OPTIMAL_SAIL,
+    rudderAngle: 0,
     speed: 0,
     start,
     finish,
@@ -146,6 +148,12 @@ export function SailingGame() {
         if (keysRef.current.has("ArrowRight")) {
           s.sailAngle = Math.min(MAX_SAIL, s.sailAngle + TRIM_RATE * dt);
         }
+
+        // Rudder visual: target from steering input, eased back to 0 on release.
+        let rudderTarget = 0;
+        if (keysRef.current.has("ArrowUp")) rudderTarget = -15;
+        if (keysRef.current.has("ArrowDown")) rudderTarget = 15;
+        s.rudderAngle += (rudderTarget - s.rudderAngle) * Math.min(1, dt * 8);
 
         // Speed
         const target = computeSpeed(s.heading, s.sailAngle);
@@ -459,6 +467,24 @@ function drawBoat(ctx: CanvasRenderingContext2D, s: GameState) {
   ctx.strokeStyle = "oklch(0.7 0.05 80 / 0.5)";
   ctx.lineWidth = 1;
   ctx.stroke();
+
+  // Rudder/tiller — small, subtle indicator of steering input.
+  // Pivots at the stern; angle is purely visual (heading already changes via keys).
+  ctx.save();
+  ctx.translate(-22, 0);
+  ctx.rotate((s.rudderAngle * Math.PI) / 180);
+  ctx.beginPath();
+  ctx.moveTo(0, 0);
+  ctx.lineTo(-12, 0);
+  ctx.strokeStyle = "oklch(0.35 0.05 240 / 0.55)";
+  ctx.lineWidth = 1.5;
+  ctx.lineCap = "round";
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(0, 0, 1.5, 0, Math.PI * 2);
+  ctx.fillStyle = "oklch(0.35 0.05 240 / 0.6)";
+  ctx.fill();
+  ctx.restore();
 
   // Mast (pivot point for the sail)
   ctx.beginPath();
