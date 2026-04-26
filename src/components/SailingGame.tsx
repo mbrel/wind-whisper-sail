@@ -326,6 +326,9 @@ function draw(
     }
   }
 
+  // Flowing wind streams (replaces the old top-screen arrow)
+  drawWindField(ctx, w, h, s);
+
   // Faint dashed guide path through all waypoints in order
   ctx.save();
   ctx.strokeStyle = "oklch(0.35 0.05 240 / 0.22)";
@@ -339,9 +342,6 @@ function draw(
   ctx.stroke();
   ctx.setLineDash([]);
   ctx.restore();
-
-  // Wind arrow (top center, pointing down)
-  drawWindArrow(ctx, w / 2, 50, s.windStrength);
 
   // Waypoints A, B, C, D — highlight current target with a pulsing ring
   const now = performance.now() / 1000;
