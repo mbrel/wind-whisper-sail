@@ -277,7 +277,7 @@ export function SailingGame() {
         s.boat.y += Math.sin(rad) * v * dt;
 
         // Wake — length and width now also scale with wind strength.
-        if (s.speed > 0.05) {
+        if (s.speed > 0.01) {
           s.wake.push({ x: s.boat.x, y: s.boat.y, t: 0 });
         }
         const wakeLifetime = 0.3 + s.speed * 2.4 * s.windStrength;
