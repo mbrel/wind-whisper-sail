@@ -13,6 +13,12 @@ const MAX_SPEED_PXPS = 25;
 const FINISH_RADIUS = 36;
 const OPTIMAL_SAIL = 45; // for a beam reach with wind from abeam
 
+interface Waypoint {
+  id: "A" | "B" | "C" | "D";
+  x: number;
+  y: number;
+}
+
 interface GameState {
   boat: { x: number; y: number };
   heading: number; // degrees, 0 = facing right (+x)
@@ -21,26 +27,29 @@ interface GameState {
   speed: number; // 0..1 normalized
   windStrength: number; // ~0.8..1.2, oscillates smoothly over time
   windPhase: number; // accumulator driving the gust oscillation
-  start: { x: number; y: number };
-  finish: { x: number; y: number };
+  waypoints: Waypoint[];
+  currentTarget: number; // index of next waypoint to reach
   wake: Array<{ x: number; y: number; t: number }>;
   finished: boolean;
 }
 
 function createInitialState(width: number, height: number): GameState {
-  const y = height / 2;
-  const start = { x: width * 0.12, y };
-  const finish = { x: width * 0.88, y };
+  const waypoints: Waypoint[] = [
+    { id: "A", x: width * 0.1, y: height * 0.45 },
+    { id: "B", x: width * 0.42, y: height * 0.45 },
+    { id: "C", x: width * 0.72, y: height * 0.78 },
+    { id: "D", x: width * 0.92, y: height * 0.2 },
+  ];
   return {
-    boat: { ...start },
+    boat: { x: waypoints[0].x, y: waypoints[0].y },
     heading: 0,
     sailAngle: OPTIMAL_SAIL,
     rudderAngle: 0,
     speed: 0,
     windStrength: 1.0,
     windPhase: 0,
-    start,
-    finish,
+    waypoints,
+    currentTarget: 1,
     wake: [],
     finished: false,
   };
