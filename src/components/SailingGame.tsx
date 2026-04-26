@@ -8,6 +8,7 @@ import { useEffect, useRef, useState } from "react";
 
 const TURN_RATE = 60; // deg/sec
 const TRIM_RATE = 60; // deg/sec
+const MAX_SAIL = 80;
 const MAX_SPEED_PXPS = 60;
 const FINISH_RADIUS = 36;
 const OPTIMAL_SAIL = 45; // for a beam reach with wind from abeam
@@ -143,7 +144,7 @@ export function SailingGame() {
           s.sailAngle = Math.max(0, s.sailAngle - TRIM_RATE * dt);
         }
         if (keysRef.current.has("ArrowRight")) {
-          s.sailAngle = Math.min(90, s.sailAngle + TRIM_RATE * dt);
+          s.sailAngle = Math.min(MAX_SAIL, s.sailAngle + TRIM_RATE * dt);
         }
 
         // Speed
@@ -256,8 +257,116 @@ function draw(
   // Wake (behind boat)
   drawWake(ctx, s);
 
+  // Compass overlay (under boat)
+  drawCompass(ctx, s);
+
   // Boat
   drawBoat(ctx, s);
+}
+
+// Six points of sail relative to wind (wind blows toward +y).
+// Returns index 0..5 for: no-go, close-hauled, beam, broad, downwind, (mirror handled).
+type ZoneKey = "nogo" | "close" | "beam" | "broad" | "down";
+
+function pointOfSailZone(headingDeg: number): ZoneKey {
+  // Angle between boat heading and wind direction (+y = 90° in canvas coords).
+  // Heading 0 = +x (right). Wind dir = 90°. Diff to wind = |heading - 90|.
+  const h = ((headingDeg % 360) + 360) % 360;
+  let diff = Math.abs(h - 90);
+  if (diff > 180) diff = 360 - diff;
+  // diff = 0 → sailing dead downwind (with the wind). diff = 180 → into wind.
+  const intoWind = 180 - diff; // 0 = downwind, 180 = into wind
+  if (intoWind >= 157.5) return "nogo";
+  if (intoWind >= 112.5) return "close";
+  if (intoWind >= 67.5) return "beam";
+  if (intoWind >= 22.5) return "broad";
+  return "down";
+}
+
+function drawCompass(ctx: CanvasRenderingContext2D, s: GameState) {
+  const cx = s.boat.x;
+  const cy = s.boat.y;
+  const R = 78;
+  const active = pointOfSailZone(s.heading);
+
+  ctx.save();
+  ctx.translate(cx, cy);
+
+  // Wedges. Angles in canvas coords: 0 = +x (right), PI/2 = +y (down = wind dir).
+  // Wind comes from top, so "toward wind" = -y = -PI/2 (top).
+  // Define wedges centered at the top (no-go) and going around.
+  // We'll use wedge centers at angles measured from +x:
+  //   no-go top:        -PI/2  (±22.5°)
+  //   close upper-l/r:  -PI/2 ± 45°  (±22.5°)
+  //   beam left/right:   PI    /  0    (±22.5°)  → actually ±90° from top
+  //   broad lower-l/r:   PI/2 ± 45°
+  //   downwind bottom:   PI/2  (±22.5°)
+  const seg = (Math.PI / 180) * 22.5;
+  const wedges: Array<{ start: number; end: number; key: ZoneKey; label: string; mid: number }> = [
+    { start: -Math.PI / 2 - seg, end: -Math.PI / 2 + seg, key: "nogo", label: "No-go", mid: -Math.PI / 2 },
+    { start: -Math.PI / 2 + seg, end: -Math.PI / 2 + 3 * seg, key: "close", label: "Ceñida", mid: -Math.PI / 2 + 2 * seg },
+    { start: -Math.PI / 2 - 3 * seg, end: -Math.PI / 2 - seg, key: "close", label: "Ceñida", mid: -Math.PI / 2 - 2 * seg },
+    { start: -Math.PI / 2 + 3 * seg, end: -Math.PI / 2 + 5 * seg, key: "beam", label: "Través", mid: 0 },
+    { start: -Math.PI / 2 - 5 * seg, end: -Math.PI / 2 - 3 * seg, key: "beam", label: "Través", mid: Math.PI },
+    { start: Math.PI / 2 - 3 * seg, end: Math.PI / 2 - seg, key: "broad", label: "Largo", mid: Math.PI / 2 - 2 * seg },
+    { start: Math.PI / 2 + seg, end: Math.PI / 2 + 3 * seg, key: "broad", label: "Largo", mid: Math.PI / 2 + 2 * seg },
+    { start: Math.PI / 2 - seg, end: Math.PI / 2 + seg, key: "down", label: "Empopada", mid: Math.PI / 2 },
+  ];
+
+  // Fill wedges (active ones a bit stronger)
+  for (const w of wedges) {
+    const isActive = w.key === active;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.arc(0, 0, R, w.start, w.end);
+    ctx.closePath();
+    ctx.fillStyle = isActive
+      ? "oklch(0.55 0.1 220 / 0.14)"
+      : "oklch(0.55 0.05 220 / 0.05)";
+    ctx.fill();
+  }
+
+  // Outer circle
+  ctx.beginPath();
+  ctx.arc(0, 0, R, 0, Math.PI * 2);
+  ctx.strokeStyle = "oklch(0.35 0.05 240 / 0.22)";
+  ctx.lineWidth = 1;
+  ctx.stroke();
+
+  // Radial tick marks at wedge boundaries
+  ctx.strokeStyle = "oklch(0.35 0.05 240 / 0.15)";
+  ctx.lineWidth = 1;
+  for (let i = 0; i < 8; i++) {
+    const a = -Math.PI / 2 + (i * 2 - 1) * seg + seg; // boundaries every 45°
+    // Simpler: just draw 8 ticks every 45°
+  }
+  for (let i = 0; i < 8; i++) {
+    const a = -Math.PI / 2 + seg + i * (Math.PI / 4);
+    ctx.beginPath();
+    ctx.moveTo(Math.cos(a) * (R - 6), Math.sin(a) * (R - 6));
+    ctx.lineTo(Math.cos(a) * R, Math.sin(a) * R);
+    ctx.stroke();
+  }
+
+  // Labels (one per zone, deduped by key)
+  ctx.font = "9px ui-sans-serif, system-ui";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  const seen = new Set<ZoneKey>();
+  const labelR = R - 14;
+  for (const w of wedges) {
+    if (seen.has(w.key)) continue;
+    seen.add(w.key);
+    const isActive = w.key === active;
+    ctx.fillStyle = isActive
+      ? "oklch(0.3 0.08 240 / 0.75)"
+      : "oklch(0.3 0.05 240 / 0.45)";
+    const lx = Math.cos(w.mid) * labelR;
+    const ly = Math.sin(w.mid) * labelR;
+    ctx.fillText(w.label, lx, ly);
+  }
+
+  ctx.restore();
 }
 
 function drawMarker(
@@ -358,24 +467,32 @@ function drawBoat(ctx: CanvasRenderingContext2D, s: GameState) {
   ctx.fill();
 
   // Sail — triangular fabric sail pivoting from the mast.
-  // The boom rotates by sailAngle; the leech (back edge) curves outward to
-  // clearly read as flexible fabric bellied out by wind pressure.
+  // CONSTRAINT: the sail must always be on the leeward side of the boat.
+  // Wind blows toward +y (world-down), so the leeward side is whichever side
+  // of the boat's centerline points more toward +y in world space.
+  // We compute that in BOAT-LOCAL coordinates (the canvas is already rotated
+  // by `heading`): the world-down vector becomes (sin(-heading), cos(-heading))
+  // = (-sin(heading), cos(heading)) in local space. Its sign on the local-y
+  // axis tells us which local-y side is leeward.
   const headRad = (s.heading * Math.PI) / 180;
-  // Determine leeward side: which side of the boat the wind hits.
-  // World wind = (0, 1). Local-y component after rotating by -heading = cos(heading).
-  const lwy = Math.cos(headRad);
-  const side = lwy >= 0 ? -1 : 1;
+  // local-y component of world-down vector after rotating by -heading:
+  const localDownY = Math.cos(headRad);
+  // side = +1 means leeward is local +y; -1 means local -y. If exactly zero
+  // (boat pointing straight up/down), default to +1 so the sail picks a side.
+  const side = localDownY >= 0 ? 1 : -1;
 
   const sailLen = 40;
   const sa = (s.sailAngle * Math.PI) / 180;
 
-  // Boom endpoint (clew of the sail): runs from mast (0,0) backward and outward.
+  // Boom: pivots from mast at (0,0) going aft (-x) and swinging out toward
+  // the leeward side (local ±y). At sa=0 it's straight aft along the hull;
+  // at sa=80° it's nearly perpendicular to the hull on the leeward side.
   const clewX = -Math.cos(sa) * sailLen;
   const clewY = side * Math.sin(sa) * sailLen;
 
-  // Belly: control point pushed perpendicular to the boom, toward leeward.
-  // Eased sail (large sailAngle) looks fuller; tight sail looks flatter.
-  const belly = 6 + Math.sin(sa) * 10;
+  // Belly: perpendicular to the boom, pushed further toward leeward (downwind).
+  // Larger when sail is eased — looks like fabric inflated by wind.
+  const belly = 6 + Math.sin(sa) * 12;
   const perpX = Math.sin(sa) * side;
   const perpY = Math.cos(sa) * side;
   const ctrlX = clewX / 2 + perpX * belly;
