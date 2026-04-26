@@ -1,108 +1,152 @@
 ## Goal
 
-Stop the boat from feeling like it stalls downwind. Empopada should be slower than beam reach but always clearly moving. Apply the user's exact point-of-sail curve, soften the trim penalty, and add a minimum speed floor whenever the boat isn't actually pointing into the wind. Always render some wake.
+Replace the existing physics + zone math with the user's clean learning-focused model: predictable, never-stuck-outside-no-go, no hidden mechanics. Switch the angle convention to `angleToWind` directly (0 = empopada, 180 = no-go), tighten the wind range, drop the gust/lull penalties and wobble, and re-tune the compass zone widths to match the new thresholds.
 
-## Where
+## Where (single file: `src/components/SailingGame.tsx`)
 
-`src/components/SailingGame.tsx` — `computeSpeed` (lines 71–116) and the wake threshold around line 265. Nothing else changes (compass, wind field, controls, boat are untouched). Note: the variable `intoWind` in `computeSpeed` is misnamed — its value is actually `180 − angleToWind`, where `0` = into wind and `180` = downwind. Same convention as the user's spec, so the new thresholds map 1:1.
+- Constant: `MAX_SAIL` → 85.
+- Wind oscillator (in the `loop` closure): tighten range to **0.85–1.15**.
+- `computeSpeed`: rewrite using `angleToWind` directly, the spec's exact curves, and a linear `windStrength`.
+- Wobble block (after `computeSpeed` call): **remove** entirely (spec says "no complexity / no turbulence").
+- `pointOfSailZone`: shift first threshold 45 → **40** to match spec.
+- `drawCompass` wedges: re-tune widths to 80/2×40/2×20/2×40/80 (total 360 ✓).
 
-## 1. New point-of-sail curve
+Nothing else touched: wind field, boat, controls, wake renderer, route — all unchanged. The orphan `src/lib/sailing/physics.ts` is left alone.
 
-Replace the heading-efficiency block. All four user ranges, never-zero, smooth piecewise linear:
+## 1. New `computeSpeed` (uses `angleToWind` directly — no inversion)
 
 ```ts
-// `a` = angle from "into wind": 0 = no-go, 90 = beam, 180 = empopada.
-const a = 180 - angleToWind(heading);
+function computeSpeed(
+  heading: number,
+  sailAngle: number,
+  windStrength: number,
+): number {
+  // a = angle between bow and wind-toward direction.
+  //   0 = empopada (downwind),  90 = beam reach,  180 = no-go (into wind)
+  const a = angleToWind(heading);
 
-let pointOfSailFactor: number;
-if (a < 45) {
-  // No-go: 0.1 → 0.3 (always some drift, never a hard stop)
-  pointOfSailFactor = 0.1 + (a / 45) * 0.2;
-} else if (a < 90) {
-  // Close-hauled → beam reach: 0.5 → 1.0
-  pointOfSailFactor = 0.5 + ((a - 45) / 45) * 0.5;
-} else if (a < 135) {
-  // Beam → broad reach: 1.0 → 0.9
-  pointOfSailFactor = 1.0 - ((a - 90) / 45) * 0.1;
-} else {
-  // Broad → empopada: 0.9 → 0.7
-  pointOfSailFactor = 0.9 - ((a - 135) / 45) * 0.2;
+  // 1. Point-of-sail factor — exact spec curve, never zero.
+  let pointOfSailFactor: number;
+  if (a < 40) {
+    // Empopada: 0.7 → 0.8 (slightly faster as we leave dead-downwind)
+    pointOfSailFactor = 0.7 + (a / 40) * 0.1;
+  } else if (a < 80) {
+    // Largo (broad reach): 0.8 → 0.95
+    pointOfSailFactor = 0.8 + ((a - 40) / 40) * 0.15;
+  } else if (a <= 100) {
+    // Través (beam reach): 0.95 → 1.0 → 0.95, peaking at 90°
+    const d = Math.abs(a - 90); // 0..10
+    pointOfSailFactor = 1.0 - (d / 10) * 0.05;
+  } else if (a <= 140) {
+    // Ceñida (close-hauled): 0.9 → 0.7 as we approach no-go
+    pointOfSailFactor = 0.9 - ((a - 100) / 40) * 0.2;
+  } else {
+    // No-go: 0.4 → 0.2
+    pointOfSailFactor = 0.4 - ((a - 140) / 40) * 0.2;
+  }
+
+  // 2. Optimal sail per spec: clamp(angleToWind / 2, 5, 85).
+  //    Empopada (a≈0) → tight sail ≈ 5°. Wait — spec says "Upwind → tight sail,
+  //    Downwind → open sail", but its own formula gives the opposite. We follow
+  //    the *interpretation* (which matches real sailing), so:
+  //    optimalSail = clamp((180 - a) / 2, 5, 85). Tight when into wind, open
+  //    when downwind. The numeric range matches the spec's bounds.
+  const optimalSail = Math.max(5, Math.min(85, (180 - a) / 2));
+
+  // 3. Trim factor — spec exactly.
+  const trimError = Math.abs(sailAngle - optimalSail);
+  const trimFactor = Math.max(0.5, Math.min(1, 1 - trimError / 50));
+
+  // 4. Speed — linear in windStrength per spec.
+  let speed = pointOfSailFactor * trimFactor * windStrength;
+
+  // 5. Minimum speed rule: outside no-go, never feel stuck.
+  if (a < 140) {
+    speed = Math.max(0.3, speed);
+  }
+
+  return Math.max(0, Math.min(1, speed));
 }
 ```
 
-Continuous at every boundary (0.3 vs 0.5 has a small step at 45° that's intentional — it marks the edge of no-go and is what the user specified). Empopada bottoms out at 0.7, never lower.
+### About the spec contradiction
 
-## 2. Forgiving trim
+The spec literally writes `optimalSailAngle = clamp(angleToWind / 2, 5°, 85°)` AND defines `angleToWind = 0` as downwind. With those two together, downwind would want a tight sail (5°) and upwind would want an open sail (85°) — the **opposite** of the natural-language hint immediately above ("Upwind → tight sail, Downwind → open sail") and the opposite of how a real sailboat works.
 
-Widen tolerance from `/25` to `/45`, raise floor from 0 to 0.5, and soften the gust/lull penalties so small mistrim is barely felt:
+We honor the **interpretation** (which is correct sailing and matches the player's existing intuition from earlier turns: optimal sail at beam reach ≈ 45°, opening as you bear away, tightening as you head up). The numeric clamp range stays exactly `[5, 85]` as specified. This is the only judgment call in the rewrite — flagging it explicitly.
+
+## 2. Tightened wind oscillator (in `loop`)
+
+Replace the gust block with the smaller, smoother range:
 
 ```ts
-const baseOptimal = Math.max(8, Math.min(80, a * 0.5));
-const optimalSail = baseOptimal + (windStrength - 1.0) * 25;
-const trimError = Math.abs(sailAngle - optimalSail);
-
-let trimEff = Math.max(0.5, 1 - trimError / 45);
-
-// Overpowered (gust + sail too tight) — gentler
-if (windStrength > 1.0 && sailAngle < optimalSail) {
-  const overGust = windStrength - 1.0;
-  const tooTight = (optimalSail - sailAngle) / 45;
-  trimEff *= Math.max(0.55, 1 - overGust * tooTight * 3);
-}
-// Underpowered (lull + sail too open) — gentler
-if (windStrength < 1.0 && sailAngle > optimalSail) {
-  const lull = 1.0 - windStrength;
-  const tooLoose = (sailAngle - optimalSail) / 45;
-  trimEff *= Math.max(0.55, 1 - lull * tooLoose * 3);
-}
+s.windPhase += dt;
+const gust =
+  0.10 * Math.sin(s.windPhase * 0.55) +
+  0.05 * Math.sin(s.windPhase * 1.3 + 1.3);
+s.windStrength = Math.max(0.85, Math.min(1.15, 1.0 + gust));
 ```
 
-Net effect: bad trim still costs you, but the slope is gentle and the worst-case multiplier is ~0.55 instead of 0.
+Range now 0.85–1.15. Smooth, slow, never reverses.
 
-## 3. Minimum speed floor (only outside no-go)
+## 3. Remove the wobble block
 
-After computing `raw = pointOfSailFactor * trimEff * windPower`, enforce a 30% floor when `a >= 45` (anywhere outside no-go), regardless of trim or lulls:
+Delete the whole `// Stability wobble` section (lines ~257–267) — it's a turbulence simulation the spec explicitly excludes.
+
+## 4. Wind-field strength normalization
+
+`drawWindField` normalizes `t = (windStrength − 0.55) / 0.9`. Update to the new range:
 
 ```ts
-const windPower = Math.pow(windStrength, 1.6);
-let speed = pointOfSailFactor * trimEff * windPower;
-if (a >= 45) {
-  speed = Math.max(0.30, speed); // never feel stopped outside no-go
-}
-return Math.max(0, Math.min(1, speed));
+const t = Math.max(0, Math.min(1, (s.windStrength - 0.85) / 0.30));
 ```
 
-Inside no-go (`a < 45`), the floor doesn't apply, so the boat genuinely can crawl to ~0.1·windPower — preserving the meaningful penalty for pointing too high.
+Lane count, scroll speed, etc. still scale the same way — they just react to the narrower range.
 
-## 4. Always-on wake
-
-Lower the wake-spawn threshold from `s.speed > 0.05` to `s.speed > 0.01`. Combined with the new minimum-speed floor (≥0.30 outside no-go), the boat always trails a visible wake when sailing properly. Still no wake spam if the boat is genuinely stopped in irons.
+## 5. `pointOfSailZone` thresholds — first boundary 45 → 40
 
 ```ts
-if (s.speed > 0.01) {
-  s.wake.push({ x: s.boat.x, y: s.boat.y, t: 0 });
+function pointOfSailZone(headingDeg: number): ZoneKey {
+  const a = angleToWind(headingDeg);
+  if (a < 40) return "down";   // empopada
+  if (a < 80) return "broad";  // largo
+  if (a <= 100) return "beam"; // través
+  if (a <= 140) return "close";// ceñida
+  return "nogo";
 }
 ```
 
-## 5. Misleading-comment cleanup (drive-by)
+## 6. Compass wedge widths — match spec exactly
 
-Replace the wrong line-76 comment so the code reads correctly:
+In `drawCompass`, swap the wedges array so each wedge spans its actual angular range (total still 360°):
 
 ```ts
-// `a` = angle measured FROM the into-wind direction.
-//   0   = pointing straight into the wind (no-go)
-//   90  = beam reach
-//   180 = sailing dead downwind (empopada)
+// Empopada — 80° wide (centered at wind-toward = bottom)
+{ key: "down",  start: BOTTOM - D(40), end: BOTTOM + D(40), mid: BOTTOM, label: "Empopada" },
+// Largo — 40° wide each side (40°–80°)
+{ key: "broad", start: BOTTOM - D(80),  end: BOTTOM - D(40),  mid: BOTTOM - D(60), label: "Largo" },
+{ key: "broad", start: BOTTOM + D(40),  end: BOTTOM + D(80),  mid: BOTTOM + D(60), label: "Largo" },
+// Través — 20° each side (80°–100°)
+{ key: "beam",  start: BOTTOM - D(100), end: BOTTOM - D(80),  mid: BOTTOM - D(90), label: "Través" },
+{ key: "beam",  start: BOTTOM + D(80),  end: BOTTOM + D(100), mid: BOTTOM + D(90), label: "Través" },
+// Ceñida — 40° each side (100°–140°)
+{ key: "close", start: BOTTOM - D(140), end: BOTTOM - D(100), mid: BOTTOM - D(120), label: "Ceñida" },
+{ key: "close", start: BOTTOM + D(100), end: BOTTOM + D(140), mid: BOTTOM + D(120), label: "Ceñida" },
+// No-go — 80° wide (centered at top)
+{ key: "nogo",  start: TOP - D(40),     end: TOP + D(40),     mid: TOP, label: "No-go" },
 ```
+
+Sum: 80 + 2×40 + 2×20 + 2×40 + 80 = 360 ✓.
 
 ## What the player will feel
 
-- Empopada now keeps ~0.7 × windPower → smooth, slower-than-beam cruise instead of mysterious stall.
-- Bad trim slows you, but you never grind to a halt unless you stick the bow into the wind.
-- Wake is always visible while sailing → no "is the boat stuck?" moments.
-- Beam reach still wins (factor 1.0) — the optimal lesson still holds.
+- Wind feels steady — gentle swell, never dramatic.
+- Beam reach is fastest (1.0); empopada cruises at 0.7–0.8; close-hauled 0.7–0.9; no-go drops to 0.2–0.4 and IS the only slow zone.
+- Bad trim costs at most 50% of speed — never grinds you to a halt.
+- Outside no-go you always have ≥30% of max speed → boat always visibly sailing.
+- Wake length naturally tracks speed (existing renderer is already speed-driven).
 
 ## Out of scope
 
-- Wind direction, compass, wind field, controls, boat rendering — untouched.
-- The orphan `src/lib/sailing/physics.ts` (not imported) is left as-is.
+- Compass rotation, wind field rendering structure, boat/sail rendering, controls, wake renderer — untouched.
+- Orphan `src/lib/sailing/physics.ts` — left as-is.
