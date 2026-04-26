@@ -563,53 +563,138 @@ function drawCoast(ctx: CanvasRenderingContext2D, w: number, h: number) {
   ctx.restore();
 }
 
-function drawWindArrow(
+function drawWindField(
   ctx: CanvasRenderingContext2D,
-  cx: number,
-  cy: number,
-  strength: number,
+  w: number,
+  h: number,
+  s: GameState,
 ) {
-  // Map strength (~0.8..1.2) to a 0..1 intensity for visuals.
-  const t = Math.max(0, Math.min(1, (strength - 0.8) / 0.4));
-  const alpha = 0.55 + t * 0.4; // 0.55..0.95
-  const lw = 3 + t * 4; // 3..7
+  // Normalize wind 0.8..1.2 → 0..1 for visual intensity.
+  const t = Math.max(0, Math.min(1, (s.windStrength - 0.8) / 0.4));
+
+  const lineCount = Math.round(8 + t * 10); // 8..18 lanes
+  const lineWidth = 0.6 + t * 1.6;
+  const alpha = 0.10 + t * 0.22;
+  const scrollSpeed = 40 + s.windStrength * 90; // px/sec
+  const scroll = (s.windPhase * scrollSpeed) % 80;
+  const amplitude = 14;
 
   ctx.save();
-  ctx.translate(cx, cy);
-  ctx.strokeStyle = `oklch(0.35 0.05 240 / ${alpha})`;
-  ctx.fillStyle = `oklch(0.35 0.05 240 / ${alpha})`;
-  ctx.lineWidth = lw;
   ctx.lineCap = "round";
-  // shaft (vertical, pointing down)
-  ctx.beginPath();
-  ctx.moveTo(0, -30);
-  ctx.lineTo(0, 22);
-  ctx.stroke();
-  // head
-  ctx.beginPath();
-  ctx.moveTo(0, 34);
-  ctx.lineTo(-12, 18);
-  ctx.lineTo(12, 18);
-  ctx.closePath();
-  ctx.fill();
+  ctx.lineJoin = "round";
+  ctx.strokeStyle = `oklch(0.45 0.06 230 / ${alpha})`;
+  ctx.lineWidth = lineWidth;
 
-  // Gust streaks: short vertical lines on either side, length pulses with strength.
-  const streakLen = 6 + t * 14;
-  const streakAlpha = 0.25 + t * 0.45;
-  ctx.strokeStyle = `oklch(0.35 0.05 240 / ${streakAlpha})`;
-  ctx.lineWidth = 1.5;
-  for (const off of [-16, -22, 16, 22]) {
+  // Sample the curve as a polyline with steps small enough for smoothness.
+  const segH = 14;
+  const yStart = -40;
+  const yEnd = h + 40;
+
+  // Helper: deterministic pseudo-random in [0,1) from an integer seed.
+  const rand = (n: number) => {
+    const x = Math.sin(n * 127.1) * 43758.5453;
+    return x - Math.floor(x);
+  };
+
+  // Pre-compute lane definitions
+  const lanes: Array<{ x: number; phase: number; ampScale: number }> = [];
+  const spacing = w / (lineCount + 1);
+  for (let i = 0; i < lineCount; i++) {
+    const baseX = spacing * (i + 1);
+    const jitter = (rand(i + 1) - 0.5) * spacing * 0.5;
+    lanes.push({
+      x: baseX + jitter,
+      phase: rand(i + 9) * Math.PI * 2,
+      ampScale: 0.6 + rand(i + 17) * 0.6, // 0.6..1.2
+    });
+  }
+
+  // Sample x(y) for a lane, with vertical scrolling baked in via -scroll offset.
+  const sampleX = (lane: (typeof lanes)[number], y: number) => {
+    const yy = y + scroll;
+    return (
+      lane.x +
+      Math.sin(yy * 0.012 + lane.phase) * amplitude * lane.ampScale +
+      Math.sin(yy * 0.04 + lane.phase * 1.7) * 3 * lane.ampScale
+    );
+  };
+
+  // 1. Draw curves
+  for (const lane of lanes) {
     ctx.beginPath();
-    ctx.moveTo(off, -10);
-    ctx.lineTo(off, -10 + streakLen);
+    ctx.moveTo(sampleX(lane, yStart), yStart);
+    for (let y = yStart + segH; y <= yEnd; y += segH) {
+      ctx.lineTo(sampleX(lane, y), y);
+    }
     ctx.stroke();
   }
 
-  // small label
-  ctx.fillStyle = `oklch(0.35 0.05 240 / ${alpha * 0.85})`;
-  ctx.font = "11px ui-sans-serif, system-ui";
-  ctx.textAlign = "center";
-  ctx.fillText("WIND", 0, -38);
+  // 2. Chevron arrowheads scrolling down each lane (every ~140px).
+  const chevronAlpha = Math.min(0.85, alpha + 0.18);
+  ctx.strokeStyle = `oklch(0.4 0.06 230 / ${chevronAlpha})`;
+  ctx.lineWidth = Math.max(1, lineWidth);
+  const chevSpacing = 150;
+  // Use scroll to make chevrons travel downward over time.
+  const chevOffset = (s.windPhase * scrollSpeed) % chevSpacing;
+  for (const lane of lanes) {
+    for (
+      let y = -40 + chevOffset;
+      y < h + 40;
+      y += chevSpacing
+    ) {
+      const x = sampleX(lane, y);
+      // Tangent: derivative of sampleX with respect to y, dominated by the main sine.
+      const dy = 1;
+      const dx = sampleX(lane, y + 6) - sampleX(lane, y - 6);
+      const len = Math.hypot(dx, dy * 12) || 1;
+      const tx = dx / len;
+      const ty = (dy * 12) / len;
+      // Perpendicular for the chevron wings
+      const px = -ty;
+      const py = tx;
+      const wing = 4;
+      const back = 5;
+      ctx.beginPath();
+      ctx.moveTo(x - tx * back + px * wing, y - ty * back + py * wing);
+      ctx.lineTo(x, y);
+      ctx.lineTo(x - tx * back - px * wing, y - ty * back - py * wing);
+      ctx.stroke();
+    }
+  }
+
+  // 3. Optional gust pulse layer when windStrength > 1.05.
+  if (s.windStrength > 1.05) {
+    const gustT = Math.min(1, (s.windStrength - 1.05) / 0.15);
+    const gustAlpha = 0.15 + gustT * 0.3;
+    ctx.strokeStyle = `oklch(0.4 0.07 230 / ${gustAlpha})`;
+    ctx.lineWidth = 1.6;
+    const gustLanes = 3;
+    const gScrollSpeed = scrollSpeed * 1.4;
+    const gScroll = (s.windPhase * gScrollSpeed) % 200;
+    for (let i = 0; i < gustLanes; i++) {
+      const seed = i * 31 + 5;
+      const baseX = w * (0.2 + rand(seed) * 0.6);
+      const phase = rand(seed + 3) * Math.PI * 2;
+      const startY = -40 + ((rand(seed + 7) * h * 0.4) + gScroll) % (h * 1.2) - h * 0.2;
+      const endY = startY + h * 0.55;
+      ctx.beginPath();
+      let first = true;
+      for (let y = startY; y <= endY; y += segH) {
+        const xx =
+          baseX +
+          Math.sin(y * 0.014 + phase) * (amplitude + 4) +
+          Math.sin(y * 0.05 + phase * 1.3) * 4;
+        if (first) {
+          ctx.moveTo(xx, y);
+          first = false;
+        } else {
+          ctx.lineTo(xx, y);
+        }
+      }
+      ctx.stroke();
+    }
+  }
+
   ctx.restore();
 }
 
