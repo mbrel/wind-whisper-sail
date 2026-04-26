@@ -33,6 +33,7 @@ function createInitialState(width: number, height: number): GameState {
     boat: { ...start },
     heading: 0,
     sailAngle: OPTIMAL_SAIL,
+    rudderAngle: 0,
     speed: 0,
     start,
     finish,
