@@ -320,6 +320,45 @@ export function SailingGame() {
     >
       <canvas ref={canvasRef} className="absolute inset-0" />
 
+      {/* Speed HUD — top-left. Number + thin colored bar. */}
+      {!finished && (
+        <div className="pointer-events-none absolute left-3 top-3 select-none rounded-xl bg-background/70 px-3 py-2 shadow-sm backdrop-blur-md">
+          <div className="text-[10px] font-medium uppercase tracking-wider text-foreground/55">
+            Speed
+          </div>
+          <div className="mt-0.5 flex items-baseline gap-1">
+            <span
+              className="font-mono text-2xl font-semibold tabular-nums"
+              style={{
+                color:
+                  speedPct < 30
+                    ? "oklch(0.55 0.18 25)"
+                    : speedPct < 70
+                      ? "oklch(0.7 0.15 75)"
+                      : "oklch(0.55 0.15 150)",
+              }}
+            >
+              {speedPct}
+            </span>
+            <span className="text-xs text-foreground/55">%</span>
+          </div>
+          <div className="mt-1.5 h-1 w-32 overflow-hidden rounded-full bg-foreground/10">
+            <div
+              className="h-full rounded-full transition-[width] duration-150"
+              style={{
+                width: `${speedPct}%`,
+                backgroundColor:
+                  speedPct < 30
+                    ? "oklch(0.55 0.18 25)"
+                    : speedPct < 70
+                      ? "oklch(0.7 0.15 75)"
+                      : "oklch(0.55 0.15 150)",
+              }}
+            />
+          </div>
+        </div>
+      )}
+
       {/* Subtle keyboard hints — desktop only; mobile already has on-screen buttons. */}
       <div className="pointer-events-none absolute bottom-3 right-3 hidden select-none font-mono text-[10px] leading-tight text-foreground/40 md:block">
         <div className="grid grid-cols-[auto_auto] gap-x-2 gap-y-0.5">
