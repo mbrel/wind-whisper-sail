@@ -715,6 +715,9 @@ function draw(
   // Wake (behind boat)
   drawWake(ctx, s);
 
+  // Edge bounce ripples
+  drawRipples(ctx, s);
+
   // Compass overlay (under boat)
   drawCompass(ctx, s);
 
