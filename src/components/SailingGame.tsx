@@ -53,7 +53,11 @@ function createInitialState(width: number, height: number): GameState {
     sailAngle: OPTIMAL_SAIL,
     rudderAngle: 0,
     speed: 0,
+    windDir: 90,
+    windDirTarget: 90,
     windStrength: 1.0,
+    windStrengthTarget: 1.0,
+    windShiftTimer: 0,
     windPhase: 0,
     waypoints,
     currentTarget: 1,
@@ -62,16 +66,18 @@ function createInitialState(width: number, height: number): GameState {
   };
 }
 
-// Wind blows downward → wind direction vector = (0, +1).
-// angleToWind returns the angle (0–180°) between the boat's heading vector and
-// the direction the wind is blowing TOWARD.
+// Wind blows in direction `windDir` (degrees, where wind is heading TOWARD).
+// 90° = downward. angleToWind returns 0..180 between the boat's bow and the
+// direction the wind is blowing TOWARD.
 //   0°   = sailing dead downwind (with the wind, empopada)
 //   90°  = beam reach (través)
 //   180° = pointing straight into the wind (no-go)
-function angleToWind(heading: number): number {
-  const rad = (heading * Math.PI) / 180;
-  // bow = (cos h, sin h),  wind-toward = (0, 1)  →  dot = sin h
-  const dot = Math.sin(rad);
+function angleToWind(heading: number, windDir: number = 90): number {
+  const hRad = (heading * Math.PI) / 180;
+  const wRad = (windDir * Math.PI) / 180;
+  const bx = Math.cos(hRad), by = Math.sin(hRad);
+  const wx = Math.cos(wRad), wy = Math.sin(wRad);
+  const dot = bx * wx + by * wy;
   return (Math.acos(Math.max(-1, Math.min(1, dot))) * 180) / Math.PI;
 }
 
