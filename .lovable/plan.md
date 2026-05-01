@@ -1,26 +1,31 @@
 ## Goal
 
-Add an always-visible numeric speed readout (0–100%) plus a thin progress bar in the top-left HUD, so the player can immediately see how heading and sail trim affect speed.
+Add two visible controls at the top of the screen so the player can later tune the wind:
+
+1. **Wind intensity** — how strong the wind blows (steady value).
+2. **Wind changes** — how much the wind shifts/varies over time (variability).
+
+Per the request, this step adds **only the controls** (UI). They will display values and be interactive, but won't yet affect the simulation — wiring into physics is a follow-up.
 
 ## Design
 
-- Top-left fixed HUD card with two lines:
-  - "SPEED" label
-  - Big number (e.g. "73%") + thin horizontal bar that fills proportionally
-- Color shifts subtly: red below 30%, amber 30–70%, green above 70% — quick at-a-glance feedback without needing text.
-- Reads `speed` directly from `stateRef` via a small interval (4–6 fps is enough for a HUD; no need to re-render on every animation frame).
+- Placement: top-center of the screen, centered horizontally so the existing top-left Speed HUD stays untouched. Single rounded card, same glassy style as the Speed HUD (`bg-background/70 backdrop-blur-md`).
+- Two compact slider rows side by side (stack on narrow screens):
+  - **Wind intensity** — small label, slider 0–100, numeric readout (e.g. `60`).
+  - **Wind changes** — small label, slider 0–100, numeric readout. Higher = more shifty wind.
+- Each slider uses the existing shadcn `Slider` component (`@/components/ui/slider`) for visual consistency.
+- Hidden when `finished` is true (matches Speed HUD behavior).
+- Local React state only for now (`windIntensity`, `windVariability`), default `60` and `20`. No physics wiring.
 
 ## Edits in `src/components/SailingGame.tsx`
 
-1. Add a `speedPct` React state (0–100, integer).
-2. In the existing `useEffect`, add a `setInterval` (every 150ms) that reads `stateRef.current?.speed`, converts to a rounded percentage, and calls `setSpeedPct`. Clear it in cleanup.
-3. Add a new HUD div absolutely positioned top-left (`absolute top-3 left-3`) with:
-   - Small uppercase "Speed" label
-   - Large monospaced number with `%`
-   - Thin bar (`h-1 w-32 rounded-full bg-foreground/10`) with inner fill width = `speedPct%` and color from the threshold above.
-4. Hide the HUD when `finished` is true (cleaner finish screen).
+1. Add two `useState` values: `windIntensity` (default 60), `windVariability` (default 20).
+2. Import `Slider` from `@/components/ui/slider`.
+3. Add a new HUD block, positioned `absolute top-3 left-1/2 -translate-x-1/2`, hidden when `finished`. Contains the two labeled sliders + numeric readouts.
+4. No changes to the canvas loop, physics, or `stateRef`. The existing constant-wind behavior stays intact.
 
 ## Out of scope
 
-- Removing the existing visual cues (wake + speed ring) — they stay; the number complements them.
-- Showing angle-to-wind / sail-trim numbers — only speed for now, per the request.
+- Hooking the sliders into `computeSpeed` / `windStrength` / wind direction shifts.
+- Persisting values across reloads.
+- Mobile-specific layout tweaks beyond a simple wrap.
