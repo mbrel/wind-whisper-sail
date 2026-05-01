@@ -129,6 +129,8 @@ export function SailingGame() {
   const [finished, setFinished] = useState(false);
   const [needsFocus, setNeedsFocus] = useState(true);
   const [speedPct, setSpeedPct] = useState(0);
+  const [windIntensity, setWindIntensity] = useState(60);
+  const [windVariability, setWindVariability] = useState(20);
 
   const resetGame = () => {
     const canvas = canvasRef.current;
