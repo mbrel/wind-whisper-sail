@@ -236,16 +236,31 @@ export function SailingGame() {
       const h = window.innerHeight;
 
       if (!s.finished) {
-        // Wind blows down. "Head up (orzar)" turns boat toward the wind source
-        // (which is up). When facing right (heading 0), turning toward wind = turning
-        // upward = decreasing y direction = heading rotates toward 270°.
-        // We treat: ArrowUp → heading -= rate (rotates counter-clockwise toward up).
-        // ArrowDown → heading += rate (rotates clockwise toward down/downwind).
+        // Heading controls are WIND-RELATIVE, not screen-relative.
+        //   ArrowUp  (orzar)  → reduce angleToWind (turn toward the wind source)
+        //   ArrowDown(arribar)→ increase angleToWind (turn away from wind)
+        // We pick the rotation direction by the signed angle from the bow to
+        // the wind-FROM direction (windDir + 180°). Cross product sign tells
+        // us which way to spin to close that gap. This stays correct after
+        // tacking and after wind shifts.
+        const hRad = (s.heading * Math.PI) / 180;
+        const fromRad = ((s.windDir + 180) * Math.PI) / 180;
+        const bx = Math.cos(hRad), by = Math.sin(hRad);
+        const fx = Math.cos(fromRad), fy = Math.sin(fromRad);
+        // Cross-product sign: +1 if wind-from is to the boat's left (CCW),
+        //                    -1 if to the right (CW). 0 if exactly aligned.
+        const cross = bx * fy - by * fx;
+        // When the boat points exactly into or away from the wind, default to
+        // a stable direction (CCW) so input still does something predictable.
+        const turnSign = cross >= 0 ? -1 : 1; // -1 = decrease heading (CCW)
+
         if (keysRef.current.has("ArrowUp")) {
-          s.heading -= TURN_RATE * dt;
+          // Toward wind: rotate toward the wind-from direction.
+          s.heading += turnSign * TURN_RATE * dt;
         }
         if (keysRef.current.has("ArrowDown")) {
-          s.heading += TURN_RATE * dt;
+          // Away from wind: opposite rotation.
+          s.heading -= turnSign * TURN_RATE * dt;
         }
         if (keysRef.current.has("ArrowLeft")) {
           s.sailAngle = Math.max(0, s.sailAngle - TRIM_RATE * dt);
@@ -254,10 +269,11 @@ export function SailingGame() {
           s.sailAngle = Math.min(MAX_SAIL, s.sailAngle + TRIM_RATE * dt);
         }
 
-        // Rudder visual: target from steering input, eased back to 0 on release.
+        // Rudder visual: tilts based on which way we're actually rotating,
+        // so the tiller flips correctly after a tack.
         let rudderTarget = 0;
-        if (keysRef.current.has("ArrowUp")) rudderTarget = -15;
-        if (keysRef.current.has("ArrowDown")) rudderTarget = 15;
+        if (keysRef.current.has("ArrowUp")) rudderTarget = -15 * turnSign;
+        if (keysRef.current.has("ArrowDown")) rudderTarget = 15 * turnSign;
         s.rudderAngle += (rudderTarget - s.rudderAngle) * Math.min(1, dt * 8);
 
         // Wind dynamics — driven by the two top sliders.
