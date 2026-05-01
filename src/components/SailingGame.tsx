@@ -37,6 +37,8 @@ interface GameState {
   waypoints: Waypoint[];
   currentTarget: number; // index of next waypoint to reach
   wake: Array<{ x: number; y: number; t: number }>;
+  ripples: Array<{ x: number; y: number; t: number }>;
+  bounceCooldown: number; // seconds; prevents back-to-back speed penalties
   finished: boolean;
 }
 
@@ -62,6 +64,8 @@ function createInitialState(width: number, height: number): GameState {
     waypoints,
     currentTarget: 1,
     wake: [],
+    ripples: [],
+    bounceCooldown: 0,
     finished: false,
   };
 }
@@ -329,9 +333,62 @@ export function SailingGame() {
         for (const p of s.wake) p.t += dt;
         s.wake = s.wake.filter((p) => p.t < wakeLifetime);
 
-        // Keep in view (just clamp gently)
-        s.boat.x = Math.max(20, Math.min(w - 20, s.boat.x));
-        s.boat.y = Math.max(20, Math.min(h - 20, s.boat.y));
+        // Soft boundary bounce. Inside an `edgeBand` margin we steer the boat
+        // back inward by easing its heading toward the reflection of its
+        // current heading across the edge normal. No teleport, no hard stop.
+        s.bounceCooldown = Math.max(0, s.bounceCooldown - dt);
+        const edgeBand = 60; // px — start nudging this far from the edge
+        const minX = 20, minY = 20;
+        const maxX = w - 20, maxY = h - 20;
+
+        // Per-edge penetration (0 outside band, 1 at the wall).
+        const penL = Math.max(0, (minX + edgeBand - s.boat.x) / edgeBand);
+        const penR = Math.max(0, (s.boat.x - (maxX - edgeBand)) / edgeBand);
+        const penT = Math.max(0, (minY + edgeBand - s.boat.y) / edgeBand);
+        const penB = Math.max(0, (s.boat.y - (maxY - edgeBand)) / edgeBand);
+        const pen = Math.max(penL, penR, penT, penB);
+
+        if (pen > 0) {
+          // Inward normal (sums of active edges, normalized).
+          let nx = penL - penR;
+          let ny = penT - penB;
+          const nLen = Math.hypot(nx, ny) || 1;
+          nx /= nLen; ny /= nLen;
+
+          // Reflect current velocity direction across the inward normal.
+          const hRad = (s.heading * Math.PI) / 180;
+          const vx = Math.cos(hRad), vy = Math.sin(hRad);
+          const dot = vx * nx + vy * ny;
+          // Only reflect if moving INTO the wall (dot < 0).
+          if (dot < 0) {
+            const rx = vx - 2 * dot * nx;
+            const ry = vy - 2 * dot * ny;
+            const targetDeg = (Math.atan2(ry, rx) * 180) / Math.PI;
+            // Smoothly turn toward the reflected heading. Stronger pull the
+            // deeper we are in the band.
+            let diff = ((targetDeg - s.heading + 540) % 360) - 180;
+            const turn = diff * Math.min(1, dt * (1.5 + pen * 4));
+            s.heading += turn;
+
+            // One-shot speed penalty + ripple when we first contact the wall
+            // (penetration nearly 1) and cooldown allows.
+            if (pen > 0.85 && s.bounceCooldown <= 0) {
+              s.speed *= 0.85; // -15%
+              s.bounceCooldown = 0.5;
+              s.ripples.push({ x: s.boat.x, y: s.boat.y, t: 0 });
+            }
+          }
+        }
+
+        // Position correction: keep boat just inside the play area without
+        // teleporting (clamp is at most a fraction of a pixel per frame here
+        // because the steering above already pushes us back).
+        s.boat.x = Math.max(minX, Math.min(maxX, s.boat.x));
+        s.boat.y = Math.max(minY, Math.min(maxY, s.boat.y));
+
+        // Age ripples.
+        for (const r of s.ripples) r.t += dt;
+        s.ripples = s.ripples.filter((r) => r.t < 1.2);
 
         // Waypoint progression
         if (s.currentTarget < s.waypoints.length) {
@@ -658,6 +715,9 @@ function draw(
   // Wake (behind boat)
   drawWake(ctx, s);
 
+  // Edge bounce ripples
+  drawRipples(ctx, s);
+
   // Compass overlay (under boat)
   drawCompass(ctx, s);
 
@@ -960,6 +1020,30 @@ function drawWindField(
     }
   }
 
+  ctx.restore();
+}
+
+function drawRipples(ctx: CanvasRenderingContext2D, s: GameState) {
+  if (s.ripples.length === 0) return;
+  ctx.save();
+  for (const r of s.ripples) {
+    const life = r.t / 1.2; // 0..1
+    const radius = 6 + life * 28;
+    const alpha = (1 - life) * 0.45;
+    ctx.beginPath();
+    ctx.arc(r.x, r.y, radius, 0, Math.PI * 2);
+    ctx.strokeStyle = `oklch(0.98 0.01 220 / ${alpha})`;
+    ctx.lineWidth = 1.5 * (1 - life) + 0.5;
+    ctx.stroke();
+    // Inner softer ring
+    if (life < 0.6) {
+      ctx.beginPath();
+      ctx.arc(r.x, r.y, radius * 0.55, 0, Math.PI * 2);
+      ctx.strokeStyle = `oklch(0.98 0.01 220 / ${alpha * 0.6})`;
+      ctx.lineWidth = 1;
+      ctx.stroke();
+    }
+  }
   ctx.restore();
 }
 
