@@ -278,32 +278,19 @@ export function SailingGame() {
         if (keysRef.current.has("ArrowDown")) rudderTarget = 15 * turnSign;
         s.rudderAngle += (rudderTarget - s.rudderAngle) * Math.min(1, dt * 8);
 
-        // Wind dynamics — driven by the two top sliders.
-        //   windIntensity (0–100): base strength. 60 → 1.0; ranges 0.6–1.4.
-        //   windVariability (0–100): how much/how often wind shifts in
-        //     direction AND strength. 0 = perfectly steady.
+        // Wind — STRICTLY player-controlled. Direction and strength are
+        // taken directly from the two sliders; there is no automatic drift,
+        // no random shifts, no gusts/lulls. If the player doesn't move a
+        // slider, the wind is exactly constant.
+        //   windIntensity (0–100): strength. 60 → 1.0; ranges 0.6–1.4.
+        //   windDirection (0–360): direction wind blows TOWARD, in degrees.
+        //                          90 = downward (default).
         const intensity01 = windIntensityRef.current / 100; // 0..1
-        const variability01 = windVariabilityRef.current / 100; // 0..1
-        const baseStrength = 0.6 + intensity01 * 0.8; // 0.6..1.4
+        s.windStrength = 0.6 + intensity01 * 0.8; // 0.6..1.4
+        s.windDir = ((windDirectionRef.current % 360) + 360) % 360;
 
-        s.windShiftTimer -= dt;
-        if (s.windShiftTimer <= 0) {
-          // Reroll targets. With high variability we reroll often and pick
-          // bigger swings; with low variability rerolls are rare and gentle.
-          const dirSwing = 25 * variability01; // up to ±25°
-          const strSwing = 0.25 * variability01; // up to ±0.25 around base
-          s.windDirTarget = 90 + (Math.random() * 2 - 1) * dirSwing;
-          s.windStrengthTarget =
-            baseStrength + (Math.random() * 2 - 1) * strSwing;
-          // Reroll interval: 1.5s (very shifty) → 12s (nearly steady).
-          s.windShiftTimer = 1.5 + (1 - variability01) * 10.5;
-        }
-        // Smoothly chase the targets. Direction eases at ~0.4/s, strength
-        // at ~0.6/s — slow enough to feel like real gusts/lifts.
-        s.windDir += (s.windDirTarget - s.windDir) * Math.min(1, dt * 0.5);
-        s.windStrength +=
-          (s.windStrengthTarget - s.windStrength) * Math.min(1, dt * 0.7);
-
+        // VISUAL ONLY: scroll the wind streaks at a constant rate so a
+        // constant wind still reads as "blowing". Does not affect physics.
         s.windPhase += dt * (0.6 + s.windStrength * 0.6);
 
         // Speed.
