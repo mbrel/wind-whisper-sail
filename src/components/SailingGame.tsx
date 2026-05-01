@@ -1023,6 +1023,30 @@ function drawWindField(
   ctx.restore();
 }
 
+function drawRipples(ctx: CanvasRenderingContext2D, s: GameState) {
+  if (s.ripples.length === 0) return;
+  ctx.save();
+  for (const r of s.ripples) {
+    const life = r.t / 1.2; // 0..1
+    const radius = 6 + life * 28;
+    const alpha = (1 - life) * 0.45;
+    ctx.beginPath();
+    ctx.arc(r.x, r.y, radius, 0, Math.PI * 2);
+    ctx.strokeStyle = `oklch(0.98 0.01 220 / ${alpha})`;
+    ctx.lineWidth = 1.5 * (1 - life) + 0.5;
+    ctx.stroke();
+    // Inner softer ring
+    if (life < 0.6) {
+      ctx.beginPath();
+      ctx.arc(r.x, r.y, radius * 0.55, 0, Math.PI * 2);
+      ctx.strokeStyle = `oklch(0.98 0.01 220 / ${alpha * 0.6})`;
+      ctx.lineWidth = 1;
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+}
+
 function drawWake(ctx: CanvasRenderingContext2D, s: GameState) {
   if (s.wake.length < 2) return;
   ctx.save();
