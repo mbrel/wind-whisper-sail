@@ -1026,19 +1026,13 @@ function drawBoat(ctx: CanvasRenderingContext2D, s: GameState) {
   ctx.fill();
 
   // Sail — triangular fabric sail pivoting from the mast.
-  // CONSTRAINT: the sail must always be on the leeward side of the boat.
-  // Wind blows toward +y (world-down), so the leeward side is whichever side
-  // of the boat's centerline points more toward +y in world space.
-  // We compute that in BOAT-LOCAL coordinates (the canvas is already rotated
-  // by `heading`): the world-down vector becomes (sin(-heading), cos(-heading))
-  // = (-sin(heading), cos(heading)) in local space. Its sign on the local-y
-  // axis tells us which local-y side is leeward.
-  const headRad = (s.heading * Math.PI) / 180;
-  // local-y component of world-down vector after rotating by -heading:
-  const localDownY = Math.cos(headRad);
-  // side = +1 means leeward is local +y; -1 means local -y. If exactly zero
-  // (boat pointing straight up/down), default to +1 so the sail picks a side.
-  const side = localDownY >= 0 ? 1 : -1;
+  // CONSTRAINT: sail must always be on the leeward side. Wind blows toward
+  // world direction `windDir`. In LOCAL coords (canvas rotated by `heading`),
+  // the wind-toward vector is rotated by -heading. Its local-y component
+  // tells us which side of the boat's centerline is leeward.
+  const relRad = ((s.windDir - s.heading) * Math.PI) / 180;
+  const localWindY = Math.sin(relRad);
+  const side = localWindY >= 0 ? 1 : -1;
 
   const sailLen = 40;
   const sa = (s.sailAngle * Math.PI) / 180;
