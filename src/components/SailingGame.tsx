@@ -37,6 +37,8 @@ interface GameState {
   waypoints: Waypoint[];
   currentTarget: number; // index of next waypoint to reach
   wake: Array<{ x: number; y: number; t: number }>;
+  ripples: Array<{ x: number; y: number; t: number }>;
+  bounceCooldown: number; // seconds; prevents back-to-back speed penalties
   finished: boolean;
 }
 
