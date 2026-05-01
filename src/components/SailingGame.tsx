@@ -148,13 +148,14 @@ export function SailingGame() {
   const [needsFocus, setNeedsFocus] = useState(true);
   const [speedPct, setSpeedPct] = useState(0);
   const [windIntensity, setWindIntensity] = useState(60);
-  const [windVariability, setWindVariability] = useState(20);
+  // Wind direction in degrees, where wind blows TOWARD. 90 = downward (default).
+  const [windDirection, setWindDirection] = useState(90);
   // Refs so the animation loop reads the latest slider values without
   // resubscribing.
   const windIntensityRef = useRef(windIntensity);
-  const windVariabilityRef = useRef(windVariability);
+  const windDirectionRef = useRef(windDirection);
   windIntensityRef.current = windIntensity;
-  windVariabilityRef.current = windVariability;
+  windDirectionRef.current = windDirection;
 
   const resetGame = () => {
     const canvas = canvasRef.current;
