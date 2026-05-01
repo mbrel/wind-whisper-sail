@@ -26,7 +26,13 @@ interface GameState {
   sailAngle: number; // 0 (centered) .. 90 (fully eased)
   rudderAngle: number; // degrees, signed; 0 = centered. Visual only.
   speed: number; // 0..1 normalized
-  windStrength: number; // constant 1.0 (variability removed)
+  // Wind, in world coords. windDir = direction wind blows TOWARD, degrees.
+  // 90° = downward (default). Varies slowly with `windVariability`.
+  windDir: number;
+  windDirTarget: number;
+  windStrength: number; // current smoothed strength (0.5..1.5)
+  windStrengthTarget: number;
+  windShiftTimer: number; // seconds until next target reroll
   windPhase: number; // accumulator driving the wind-line scroll animation
   waypoints: Waypoint[];
   currentTarget: number; // index of next waypoint to reach
@@ -47,7 +53,11 @@ function createInitialState(width: number, height: number): GameState {
     sailAngle: OPTIMAL_SAIL,
     rudderAngle: 0,
     speed: 0,
+    windDir: 90,
+    windDirTarget: 90,
     windStrength: 1.0,
+    windStrengthTarget: 1.0,
+    windShiftTimer: 0,
     windPhase: 0,
     waypoints,
     currentTarget: 1,
@@ -56,16 +66,18 @@ function createInitialState(width: number, height: number): GameState {
   };
 }
 
-// Wind blows downward → wind direction vector = (0, +1).
-// angleToWind returns the angle (0–180°) between the boat's heading vector and
-// the direction the wind is blowing TOWARD.
+// Wind blows in direction `windDir` (degrees, where wind is heading TOWARD).
+// 90° = downward. angleToWind returns 0..180 between the boat's bow and the
+// direction the wind is blowing TOWARD.
 //   0°   = sailing dead downwind (with the wind, empopada)
 //   90°  = beam reach (través)
 //   180° = pointing straight into the wind (no-go)
-function angleToWind(heading: number): number {
-  const rad = (heading * Math.PI) / 180;
-  // bow = (cos h, sin h),  wind-toward = (0, 1)  →  dot = sin h
-  const dot = Math.sin(rad);
+function angleToWind(heading: number, windDir: number = 90): number {
+  const hRad = (heading * Math.PI) / 180;
+  const wRad = (windDir * Math.PI) / 180;
+  const bx = Math.cos(hRad), by = Math.sin(hRad);
+  const wx = Math.cos(wRad), wy = Math.sin(wRad);
+  const dot = bx * wx + by * wy;
   return (Math.acos(Math.max(-1, Math.min(1, dot))) * 180) / Math.PI;
 }
 
@@ -73,50 +85,55 @@ function computeSpeed(
   heading: number,
   sailAngle: number,
   windStrength: number,
+  windDir: number,
 ): number {
-  // `a` = angleToWind, used directly per the learning-focused spec.
-  //   0   = sailing dead downwind (empopada)
-  //   90  = beam reach (través) — fastest
-  //   180 = into the wind (no-go)
-  const a = angleToWind(heading);
+  const a = angleToWind(heading, windDir);
 
-  // 1. Point-of-sail efficiency curve. Numbers per spec.
-  //    Wider beam-reach window (70–110°), no-go starts at 150°.
+  // 1. Point-of-sail efficiency curve.
   let pointOfSailFactor: number;
   if (a < 30) {
-    // Empopada (downwind): flat 0.75
     pointOfSailFactor = 0.75;
   } else if (a < 70) {
-    // Largo (broad reach): 0.85 → 0.95
     pointOfSailFactor = 0.85 + ((a - 30) / 40) * 0.10;
   } else if (a <= 110) {
-    // Través (beam reach): peaks at 1.0 at 90°, eases to ~0.95 at edges
     pointOfSailFactor = 1.0 - (Math.abs(a - 90) / 20) * 0.05;
   } else if (a <= 150) {
-    // Ceñida (close-hauled): 0.9 → 0.75
     pointOfSailFactor = 0.9 - ((a - 110) / 40) * 0.15;
   } else {
-    // No-go: 0.4 → 0.2
     pointOfSailFactor = 0.4 - ((a - 150) / 30) * 0.2;
   }
 
-  // 2. Optimal sail per point of sail. Spec gives clamp range [5°, 85°].
-  //    Interpretation (matching real sailing + the existing sail render):
-  //    tight when pointing into the wind, fully open when running downwind.
-  //    At beam reach (a=90) → optimal ≈ 45°.
-  const optimalSail = Math.max(5, Math.min(85, (180 - a) / 2));
+  // 2. Optimal sail — shifts slightly with wind strength (per spec).
+  //    Stronger wind → ease sail more; lighter wind → trim in more.
+  const optimalSail = Math.max(
+    5,
+    Math.min(85, (180 - a) / 2 + (windStrength - 1) * 20),
+  );
 
-  // 3. Trim efficiency — exact spec formula. Even worst trim keeps 50%.
+  // 3. Trim efficiency.
   const trimError = Math.abs(sailAngle - optimalSail);
-  const trimFactor = Math.max(0.5, Math.min(1, 1 - trimError / 50));
+  let trimFactor = Math.max(0.5, Math.min(1, 1 - trimError / 50));
 
-  // 4. Speed is linear in wind strength (no hidden curves).
+  // 3a. Gust: in strong wind, an over-trimmed (too-tight) sail is punished
+  //     more aggressively — the boat is overpowered.
+  if (windStrength > 1.05 && sailAngle < optimalSail) {
+    const gustExcess = windStrength - 1.05;
+    const tightExcess = (optimalSail - sailAngle) / 50;
+    trimFactor = Math.max(
+      0.3,
+      trimFactor - gustExcess * tightExcess * 2.5,
+    );
+  }
+  // 3b. Lull: in light wind, trim is more forgiving.
+  if (windStrength < 0.95) {
+    trimFactor = trimFactor + (1 - trimFactor) * (0.95 - windStrength) * 1.5;
+    trimFactor = Math.min(1, trimFactor);
+  }
+
   let speed = pointOfSailFactor * trimFactor * windStrength;
 
-  // 5. Minimum-speed rule: outside the no-go zone the boat must always feel
-  //    like it's sailing, regardless of trim.
   if (a < 150) {
-    speed = Math.max(0.3, speed);
+    speed = Math.max(0.3 * windStrength, speed);
   }
 
   return Math.max(0, Math.min(1, speed));
@@ -131,6 +148,12 @@ export function SailingGame() {
   const [speedPct, setSpeedPct] = useState(0);
   const [windIntensity, setWindIntensity] = useState(60);
   const [windVariability, setWindVariability] = useState(20);
+  // Refs so the animation loop reads the latest slider values without
+  // resubscribing.
+  const windIntensityRef = useRef(windIntensity);
+  const windVariabilityRef = useRef(windVariability);
+  windIntensityRef.current = windIntensity;
+  windVariabilityRef.current = windVariability;
 
   const resetGame = () => {
     const canvas = canvasRef.current;
@@ -237,12 +260,41 @@ export function SailingGame() {
         if (keysRef.current.has("ArrowDown")) rudderTarget = 15;
         s.rudderAngle += (rudderTarget - s.rudderAngle) * Math.min(1, dt * 8);
 
-        // Wind: constant direction (downward), constant strength (1.0).
-        // windPhase still advances purely to drive the wind-line scroll.
-        s.windPhase += dt;
+        // Wind dynamics — driven by the two top sliders.
+        //   windIntensity (0–100): base strength. 60 → 1.0; ranges 0.6–1.4.
+        //   windVariability (0–100): how much/how often wind shifts in
+        //     direction AND strength. 0 = perfectly steady.
+        const intensity01 = windIntensityRef.current / 100; // 0..1
+        const variability01 = windVariabilityRef.current / 100; // 0..1
+        const baseStrength = 0.6 + intensity01 * 0.8; // 0.6..1.4
 
-        // Speed (linear in heading + trim only — no wind variation).
-        const target = computeSpeed(s.heading, s.sailAngle, s.windStrength);
+        s.windShiftTimer -= dt;
+        if (s.windShiftTimer <= 0) {
+          // Reroll targets. With high variability we reroll often and pick
+          // bigger swings; with low variability rerolls are rare and gentle.
+          const dirSwing = 25 * variability01; // up to ±25°
+          const strSwing = 0.25 * variability01; // up to ±0.25 around base
+          s.windDirTarget = 90 + (Math.random() * 2 - 1) * dirSwing;
+          s.windStrengthTarget =
+            baseStrength + (Math.random() * 2 - 1) * strSwing;
+          // Reroll interval: 1.5s (very shifty) → 12s (nearly steady).
+          s.windShiftTimer = 1.5 + (1 - variability01) * 10.5;
+        }
+        // Smoothly chase the targets. Direction eases at ~0.4/s, strength
+        // at ~0.6/s — slow enough to feel like real gusts/lifts.
+        s.windDir += (s.windDirTarget - s.windDir) * Math.min(1, dt * 0.5);
+        s.windStrength +=
+          (s.windStrengthTarget - s.windStrength) * Math.min(1, dt * 0.7);
+
+        s.windPhase += dt * (0.6 + s.windStrength * 0.6);
+
+        // Speed.
+        const target = computeSpeed(
+          s.heading,
+          s.sailAngle,
+          s.windStrength,
+          s.windDir,
+        );
         s.speed += (target - s.speed) * Math.min(1, dt * 5);
 
         // (Stability wobble removed — spec excludes turbulence/luffing.)
@@ -605,8 +657,8 @@ function draw(
 //   140–180 → no-go zone
 type ZoneKey = "down" | "broad" | "beam" | "close" | "nogo";
 
-function pointOfSailZone(headingDeg: number): ZoneKey {
-  const a = angleToWind(headingDeg);
+function pointOfSailZone(headingDeg: number, windDir: number): ZoneKey {
+  const a = angleToWind(headingDeg, windDir);
   if (a < 30) return "down";
   if (a < 70) return "broad";
   if (a <= 110) return "beam";
@@ -618,7 +670,7 @@ function drawCompass(ctx: CanvasRenderingContext2D, s: GameState) {
   const cx = s.boat.x;
   const cy = s.boat.y;
   const R = 78;
-  const active = pointOfSailZone(s.heading);
+  const active = pointOfSailZone(s.heading, s.windDir);
 
   ctx.save();
   ctx.translate(cx, cy);
@@ -627,14 +679,13 @@ function drawCompass(ctx: CanvasRenderingContext2D, s: GameState) {
   // The wind field (drawn earlier) stays world-fixed.
   ctx.rotate((s.heading * Math.PI) / 180);
 
-  // Wedge layout (in the un-rotated frame, heading = 0):
-  //   bow points to local +x (right). Wind blows toward local +y (down).
-  //   So local +π/2 (BOTTOM) = wind-toward direction → empopada (downwind)
-  //      local -π/2 (TOP)    = wind-from direction   → no-go zone
-  //   Each wedge's angular width matches its angleToWind range exactly.
+  // Wedge layout. The wind-toward direction in WORLD coords is `windDir`.
+  // The canvas is already rotated by `heading`, so in LOCAL coords the
+  // wind-toward direction is at angle (windDir - heading).
+  // Empopada wedge centers there; no-go wedge centers opposite.
   const D = (deg: number) => (deg * Math.PI) / 180;
-  const BOTTOM = Math.PI / 2; // empopada anchor
-  const TOP = -Math.PI / 2; // no-go anchor
+  const BOTTOM = D(s.windDir - s.heading); // wind-toward (empopada anchor)
+  const TOP = BOTTOM + Math.PI; // wind-from (no-go anchor)
   const wedges: Array<{
     start: number;
     end: number;
@@ -806,48 +857,53 @@ function drawWindField(
   h: number,
   s: GameState,
 ) {
-  // Constant wind: every visual parameter is fixed. windPhase still drives
-  // the downward scroll so the lines keep moving at a steady pace.
-  const lineCount = 14;
-  const totalLanes = lineCount;
+  // Wind streaks rotate to follow the actual wind direction. The original
+  // logic draws DOWNWARD streaks (toward +y) in a band along the top of the
+  // canvas. We translate to screen center, rotate by (windDir - 90°), and
+  // use a square coverage area large enough to fill the screen at any angle.
+  const lineCount = Math.round(10 + s.windStrength * 6); // gust → more lanes
+  const totalLanes = Math.max(6, lineCount);
 
   const lineWidth = 1.3;
-  const baseAlpha = 0.30;
-  const scrollSpeed = 140; // px/sec — always DOWNWARD, constant
-  const chevSpacing = 85;
+  const baseAlpha = Math.min(0.5, 0.15 + s.windStrength * 0.22);
+  const scrollSpeed = 100 + s.windStrength * 80; // px/sec, faster in gusts
+  const chevSpacing = Math.max(50, 110 - s.windStrength * 40);
 
-  // Top atmospheric strip (unchanged).
-  const bandHeight = Math.max(120, h * 0.22);
-  const yStart = -30;
-  const yEnd = bandHeight;
-  const fadeStart = bandHeight * 0.55;
-  const fadeFor = (y: number) =>
-    y <= fadeStart ? 1 : Math.max(0, 1 - (y - fadeStart) / (bandHeight - fadeStart));
+  // Square covering the screen at any rotation.
+  const coverage = Math.hypot(w, h) + 80;
+  const half = coverage / 2;
+  const bandHeight = coverage; // streaks span full coverage so wind fills screen
+  const yStart = -half;
+  const yEnd = half;
+  // Soft fade at both ends so streaks don't pop in/out at the rotated edges.
+  const fadeFor = (y: number) => {
+    const dEdge = Math.min(y - yStart, yEnd - y);
+    const fadeBand = coverage * 0.12;
+    return Math.max(0, Math.min(1, dEdge / fadeBand));
+  };
 
-  // Deterministic pseudo-random: stable lane positions across frames.
   const rand = (n: number) => {
     const x = Math.sin(n * 127.1) * 43758.5453;
     return x - Math.floor(x);
   };
 
-  // Lanes are seeded against MAX_LANES so adding/removing a lane during a
-  // gust doesn't reshuffle the existing ones — they just fade in/out in place.
   const MAX_LANES = 22;
-  const spacing = w / (MAX_LANES + 1);
+  const spacing = coverage / (MAX_LANES + 1);
   const lanes: Array<{ x: number; fade: number }> = [];
   for (let i = 0; i < totalLanes; i++) {
-    const baseX = spacing * (i + 1);
+    const baseX = -half + spacing * (i + 1);
     const jitter = (rand(i + 1) - 0.5) * spacing * 0.6;
     lanes.push({ x: baseX + jitter, fade: 1 });
   }
 
   ctx.save();
-  ctx.lineCap = "butt"; // crisp dash ends
+  ctx.translate(w / 2, h / 2);
+  // The original code draws toward +y (downward = 90°). Rotate by the offset
+  // from 90° so streaks point toward the actual wind direction.
+  ctx.rotate(((s.windDir - 90) * Math.PI) / 180);
+  ctx.lineCap = "butt";
   ctx.lineJoin = "round";
 
-  // 1. Straight dashed vertical lines, scrolling DOWN.
-  //    A short segment translating downward is visually unambiguous — there is
-  //    no curve pattern, so no wagon-wheel / snake illusion is possible.
   const dashLen = 14;
   const gapLen = 10;
   const period = dashLen + gapLen;
@@ -855,7 +911,6 @@ function drawWindField(
 
   ctx.lineWidth = lineWidth;
   for (const lane of lanes) {
-    // Start one full period above the band so dashes stream in cleanly.
     for (let yTop = yStart - period + scroll; yTop < yEnd; yTop += period) {
       const y0 = Math.max(yStart, yTop);
       const y1 = Math.min(yEnd, yTop + dashLen);
@@ -870,7 +925,6 @@ function drawWindField(
     }
   }
 
-  // 2. Chevron arrowheads — straight down, marching with the dashes.
   ctx.lineCap = "round";
   ctx.lineWidth = Math.max(1.2, lineWidth);
   const chevOffset = (s.windPhase * scrollSpeed) % chevSpacing;
@@ -878,7 +932,7 @@ function drawWindField(
   const wing = 4;
   const back = 5;
   for (const lane of lanes) {
-    for (let y = -20 + chevOffset; y < yEnd; y += chevSpacing) {
+    for (let y = yStart + chevOffset; y < yEnd; y += chevSpacing) {
       const fade = fadeFor(y) * lane.fade;
       if (fade <= 0.05) continue;
       ctx.strokeStyle = `oklch(0.38 0.07 230 / ${baseChevAlpha * fade})`;
@@ -975,19 +1029,13 @@ function drawBoat(ctx: CanvasRenderingContext2D, s: GameState) {
   ctx.fill();
 
   // Sail — triangular fabric sail pivoting from the mast.
-  // CONSTRAINT: the sail must always be on the leeward side of the boat.
-  // Wind blows toward +y (world-down), so the leeward side is whichever side
-  // of the boat's centerline points more toward +y in world space.
-  // We compute that in BOAT-LOCAL coordinates (the canvas is already rotated
-  // by `heading`): the world-down vector becomes (sin(-heading), cos(-heading))
-  // = (-sin(heading), cos(heading)) in local space. Its sign on the local-y
-  // axis tells us which local-y side is leeward.
-  const headRad = (s.heading * Math.PI) / 180;
-  // local-y component of world-down vector after rotating by -heading:
-  const localDownY = Math.cos(headRad);
-  // side = +1 means leeward is local +y; -1 means local -y. If exactly zero
-  // (boat pointing straight up/down), default to +1 so the sail picks a side.
-  const side = localDownY >= 0 ? 1 : -1;
+  // CONSTRAINT: sail must always be on the leeward side. Wind blows toward
+  // world direction `windDir`. In LOCAL coords (canvas rotated by `heading`),
+  // the wind-toward vector is rotated by -heading. Its local-y component
+  // tells us which side of the boat's centerline is leeward.
+  const relRad = ((s.windDir - s.heading) * Math.PI) / 180;
+  const localWindY = Math.sin(relRad);
+  const side = localWindY >= 0 ? 1 : -1;
 
   const sailLen = 40;
   const sa = (s.sailAngle * Math.PI) / 180;
