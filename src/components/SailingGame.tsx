@@ -679,14 +679,13 @@ function drawCompass(ctx: CanvasRenderingContext2D, s: GameState) {
   // The wind field (drawn earlier) stays world-fixed.
   ctx.rotate((s.heading * Math.PI) / 180);
 
-  // Wedge layout (in the un-rotated frame, heading = 0):
-  //   bow points to local +x (right). Wind blows toward local +y (down).
-  //   So local +π/2 (BOTTOM) = wind-toward direction → empopada (downwind)
-  //      local -π/2 (TOP)    = wind-from direction   → no-go zone
-  //   Each wedge's angular width matches its angleToWind range exactly.
+  // Wedge layout. The wind-toward direction in WORLD coords is `windDir`.
+  // The canvas is already rotated by `heading`, so in LOCAL coords the
+  // wind-toward direction is at angle (windDir - heading).
+  // Empopada wedge centers there; no-go wedge centers opposite.
   const D = (deg: number) => (deg * Math.PI) / 180;
-  const BOTTOM = Math.PI / 2; // empopada anchor
-  const TOP = -Math.PI / 2; // no-go anchor
+  const BOTTOM = D(s.windDir - s.heading); // wind-toward (empopada anchor)
+  const TOP = BOTTOM + Math.PI; // wind-from (no-go anchor)
   const wedges: Array<{
     start: number;
     end: number;
