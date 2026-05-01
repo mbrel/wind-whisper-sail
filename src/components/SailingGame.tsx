@@ -254,9 +254,10 @@ export function SailingGame() {
         // Cross-product sign: +1 if wind-from is to the boat's left (CCW),
         //                    -1 if to the right (CW). 0 if exactly aligned.
         const cross = bx * fy - by * fx;
-        // When the boat points exactly into or away from the wind, default to
-        // a stable direction (CCW) so input still does something predictable.
-        const turnSign = cross >= 0 ? -1 : 1; // -1 = decrease heading (CCW)
+        // Canvas uses screen coordinates (y-down), which flips the cross-product
+        // handedness vs. standard math. Sign chosen so ArrowUp always rotates
+        // the bow toward the wind-from vector regardless of orientation.
+        const turnSign = cross >= 0 ? 1 : -1;
 
         if (keysRef.current.has("ArrowUp")) {
           // Toward wind: rotate toward the wind-from direction.

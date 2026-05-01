@@ -1,31 +1,32 @@
-## Goal
+## Bug
 
-Add two visible controls at the top of the screen so the player can later tune the wind:
+Heading controls are reversed because the cross-product sign convention assumes standard math coordinates (y-up), but the canvas uses screen coordinates (y-down). Result: with wind blowing from the top, pressing **Up (orzar)** turns the boat *away* from the wind instead of toward it.
 
-1. **Wind intensity** — how strong the wind blows (steady value).
-2. **Wind changes** — how much the wind shifts/varies over time (variability).
+### Trace (default state)
 
-Per the request, this step adds **only the controls** (UI). They will display values and be interactive, but won't yet affect the simulation — wiring into physics is a follow-up.
+- `heading = 0` → boat faces right (+x): bow vector `(1, 0)`
+- Wind from top → `windDir = 90` (blowing down) → wind-from at `270°`: vector `(0, -1)` in math, which on screen points UP ✓
+- Current code: `cross = bx*fy - by*fx = 1*(-1) - 0 = -1` → `turnSign = +1` → ArrowUp does `heading += rate`, rotating to `10°`, `20°`...
+- On screen (y-down), increasing the heading angle rotates the bow **downward** (away from the wind-from at the top) → **wrong direction**
 
-## Design
+## Fix
 
-- Placement: top-center of the screen, centered horizontally so the existing top-left Speed HUD stays untouched. Single rounded card, same glassy style as the Speed HUD (`bg-background/70 backdrop-blur-md`).
-- Two compact slider rows side by side (stack on narrow screens):
-  - **Wind intensity** — small label, slider 0–100, numeric readout (e.g. `60`).
-  - **Wind changes** — small label, slider 0–100, numeric readout. Higher = more shifty wind.
-- Each slider uses the existing shadcn `Slider` component (`@/components/ui/slider`) for visual consistency.
-- Hidden when `finished` is true (matches Speed HUD behavior).
-- Local React state only for now (`windIntensity`, `windVariability`), default `60` and `20`. No physics wiring.
+In `src/components/SailingGame.tsx` (the heading-control block around lines 250–267), invert the `turnSign` so that ArrowUp rotates the bow toward the wind-from vector under screen (y-down) coordinates.
 
-## Edits in `src/components/SailingGame.tsx`
+Two equivalent options:
 
-1. Add two `useState` values: `windIntensity` (default 60), `windVariability` (default 20).
-2. Import `Slider` from `@/components/ui/slider`.
-3. Add a new HUD block, positioned `absolute top-3 left-1/2 -translate-x-1/2`, hidden when `finished`. Contains the two labeled sliders + numeric readouts.
-4. No changes to the canvas loop, physics, or `stateRef`. The existing constant-wind behavior stays intact.
+1. Flip the sign mapping: `const turnSign = cross >= 0 ? 1 : -1;`
+2. Or invert the cross: `const cross = by * fx - bx * fy;` and keep the existing mapping.
 
-## Out of scope
+Either makes ArrowUp always reduce `angleToWind` and ArrowDown always increase it, regardless of boat orientation or current `windDir`.
 
-- Hooking the sliders into `computeSpeed` / `windStrength` / wind direction shifts.
-- Persisting values across reloads.
-- Mobile-specific layout tweaks beyond a simple wrap.
+Also update the rudder-visual lines (279–280) accordingly so the tiller continues to tilt in the visually-correct direction after the fix (the existing `-15 * turnSign` / `15 * turnSign` formula stays correct since both depend on the same `turnSign`).
+
+## Validation
+
+After the fix, with `windDir = 90` (wind from top) and `heading = 0` (boat facing right):
+- Press ArrowUp → heading should decrease toward `-90°` / `270°` (bow rotates upward, toward wind source) ✓
+- Press ArrowDown → heading should increase toward `90°` (bow rotates downward, away from wind) ✓
+- Tack the boat (heading = 180, facing left) and repeat — ArrowUp should still turn toward the wind ✓
+
+No other physics, sail, or rendering code needs to change. The stale `drawRipples is not defined` runtime error is from a previous HMR snapshot and will clear on the next build.
