@@ -495,18 +495,18 @@ export function SailingGame() {
             </div>
             <div className="flex items-center gap-3">
               <span className="text-[10px] font-medium uppercase tracking-wider text-foreground/55">
-                Wind changes
+                Wind direction
               </span>
               <Slider
-                value={[windVariability]}
-                onValueChange={(v) => setWindVariability(v[0])}
+                value={[windDirection]}
+                onValueChange={(v) => setWindDirection(v[0])}
                 min={0}
-                max={100}
+                max={359}
                 step={1}
                 className="w-32"
               />
-              <span className="w-7 text-right font-mono text-xs tabular-nums text-foreground/80">
-                {windVariability}
+              <span className="w-9 text-right font-mono text-xs tabular-nums text-foreground/80">
+                {windDirection}°
               </span>
             </div>
           </div>
