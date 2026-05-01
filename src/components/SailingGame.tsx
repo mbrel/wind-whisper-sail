@@ -148,6 +148,12 @@ export function SailingGame() {
   const [speedPct, setSpeedPct] = useState(0);
   const [windIntensity, setWindIntensity] = useState(60);
   const [windVariability, setWindVariability] = useState(20);
+  // Refs so the animation loop reads the latest slider values without
+  // resubscribing.
+  const windIntensityRef = useRef(windIntensity);
+  const windVariabilityRef = useRef(windVariability);
+  windIntensityRef.current = windIntensity;
+  windVariabilityRef.current = windVariability;
 
   const resetGame = () => {
     const canvas = canvasRef.current;
