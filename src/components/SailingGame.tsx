@@ -657,8 +657,8 @@ function draw(
 //   140–180 → no-go zone
 type ZoneKey = "down" | "broad" | "beam" | "close" | "nogo";
 
-function pointOfSailZone(headingDeg: number): ZoneKey {
-  const a = angleToWind(headingDeg);
+function pointOfSailZone(headingDeg: number, windDir: number): ZoneKey {
+  const a = angleToWind(headingDeg, windDir);
   if (a < 30) return "down";
   if (a < 70) return "broad";
   if (a <= 110) return "beam";
@@ -670,7 +670,7 @@ function drawCompass(ctx: CanvasRenderingContext2D, s: GameState) {
   const cx = s.boat.x;
   const cy = s.boat.y;
   const R = 78;
-  const active = pointOfSailZone(s.heading);
+  const active = pointOfSailZone(s.heading, s.windDir);
 
   ctx.save();
   ctx.translate(cx, cy);
