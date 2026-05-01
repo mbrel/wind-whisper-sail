@@ -857,48 +857,53 @@ function drawWindField(
   h: number,
   s: GameState,
 ) {
-  // Constant wind: every visual parameter is fixed. windPhase still drives
-  // the downward scroll so the lines keep moving at a steady pace.
-  const lineCount = 14;
-  const totalLanes = lineCount;
+  // Wind streaks rotate to follow the actual wind direction. The original
+  // logic draws DOWNWARD streaks (toward +y) in a band along the top of the
+  // canvas. We translate to screen center, rotate by (windDir - 90°), and
+  // use a square coverage area large enough to fill the screen at any angle.
+  const lineCount = Math.round(10 + s.windStrength * 6); // gust → more lanes
+  const totalLanes = Math.max(6, lineCount);
 
   const lineWidth = 1.3;
-  const baseAlpha = 0.30;
-  const scrollSpeed = 140; // px/sec — always DOWNWARD, constant
-  const chevSpacing = 85;
+  const baseAlpha = Math.min(0.5, 0.15 + s.windStrength * 0.22);
+  const scrollSpeed = 100 + s.windStrength * 80; // px/sec, faster in gusts
+  const chevSpacing = Math.max(50, 110 - s.windStrength * 40);
 
-  // Top atmospheric strip (unchanged).
-  const bandHeight = Math.max(120, h * 0.22);
-  const yStart = -30;
-  const yEnd = bandHeight;
-  const fadeStart = bandHeight * 0.55;
-  const fadeFor = (y: number) =>
-    y <= fadeStart ? 1 : Math.max(0, 1 - (y - fadeStart) / (bandHeight - fadeStart));
+  // Square covering the screen at any rotation.
+  const coverage = Math.hypot(w, h) + 80;
+  const half = coverage / 2;
+  const bandHeight = coverage; // streaks span full coverage so wind fills screen
+  const yStart = -half;
+  const yEnd = half;
+  // Soft fade at both ends so streaks don't pop in/out at the rotated edges.
+  const fadeFor = (y: number) => {
+    const dEdge = Math.min(y - yStart, yEnd - y);
+    const fadeBand = coverage * 0.12;
+    return Math.max(0, Math.min(1, dEdge / fadeBand));
+  };
 
-  // Deterministic pseudo-random: stable lane positions across frames.
   const rand = (n: number) => {
     const x = Math.sin(n * 127.1) * 43758.5453;
     return x - Math.floor(x);
   };
 
-  // Lanes are seeded against MAX_LANES so adding/removing a lane during a
-  // gust doesn't reshuffle the existing ones — they just fade in/out in place.
   const MAX_LANES = 22;
-  const spacing = w / (MAX_LANES + 1);
+  const spacing = coverage / (MAX_LANES + 1);
   const lanes: Array<{ x: number; fade: number }> = [];
   for (let i = 0; i < totalLanes; i++) {
-    const baseX = spacing * (i + 1);
+    const baseX = -half + spacing * (i + 1);
     const jitter = (rand(i + 1) - 0.5) * spacing * 0.6;
     lanes.push({ x: baseX + jitter, fade: 1 });
   }
 
   ctx.save();
-  ctx.lineCap = "butt"; // crisp dash ends
+  ctx.translate(w / 2, h / 2);
+  // The original code draws toward +y (downward = 90°). Rotate by the offset
+  // from 90° so streaks point toward the actual wind direction.
+  ctx.rotate(((s.windDir - 90) * Math.PI) / 180);
+  ctx.lineCap = "butt";
   ctx.lineJoin = "round";
 
-  // 1. Straight dashed vertical lines, scrolling DOWN.
-  //    A short segment translating downward is visually unambiguous — there is
-  //    no curve pattern, so no wagon-wheel / snake illusion is possible.
   const dashLen = 14;
   const gapLen = 10;
   const period = dashLen + gapLen;
@@ -906,7 +911,6 @@ function drawWindField(
 
   ctx.lineWidth = lineWidth;
   for (const lane of lanes) {
-    // Start one full period above the band so dashes stream in cleanly.
     for (let yTop = yStart - period + scroll; yTop < yEnd; yTop += period) {
       const y0 = Math.max(yStart, yTop);
       const y1 = Math.min(yEnd, yTop + dashLen);
@@ -921,7 +925,6 @@ function drawWindField(
     }
   }
 
-  // 2. Chevron arrowheads — straight down, marching with the dashes.
   ctx.lineCap = "round";
   ctx.lineWidth = Math.max(1.2, lineWidth);
   const chevOffset = (s.windPhase * scrollSpeed) % chevSpacing;
@@ -929,7 +932,7 @@ function drawWindField(
   const wing = 4;
   const back = 5;
   for (const lane of lanes) {
-    for (let y = -20 + chevOffset; y < yEnd; y += chevSpacing) {
+    for (let y = yStart + chevOffset; y < yEnd; y += chevSpacing) {
       const fade = fadeFor(y) * lane.fade;
       if (fade <= 0.05) continue;
       ctx.strokeStyle = `oklch(0.38 0.07 230 / ${baseChevAlpha * fade})`;
