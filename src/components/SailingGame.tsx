@@ -64,6 +64,8 @@ function createInitialState(width: number, height: number): GameState {
     waypoints,
     currentTarget: 1,
     wake: [],
+    ripples: [],
+    bounceCooldown: 0,
     finished: false,
   };
 }
