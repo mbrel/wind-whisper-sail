@@ -27,13 +27,13 @@ interface GameState {
   rudderAngle: number; // degrees, signed; 0 = centered. Visual only.
   speed: number; // 0..1 normalized
   // Wind, in world coords. windDir = direction wind blows TOWARD, degrees.
-  // 90° = downward (default). Varies slowly with `windVariability`.
+  // 90° = downward (default). DETERMINISTIC: only changes when the player
+  // moves the wind-direction slider. No automatic drift / shifts / gusts.
   windDir: number;
-  windDirTarget: number;
-  windStrength: number; // current smoothed strength (0.5..1.5)
-  windStrengthTarget: number;
-  windShiftTimer: number; // seconds until next target reroll
-  windPhase: number; // accumulator driving the wind-line scroll animation
+  windStrength: number; // 0.5..1.5; only changes via the intensity slider.
+  windPhase: number; // VISUAL ONLY: accumulator that scrolls the wind streaks
+                     // so a constant wind still looks like it's flowing. Does
+                     // not affect physics.
   waypoints: Waypoint[];
   currentTarget: number; // index of next waypoint to reach
   wake: Array<{ x: number; y: number; t: number }>;
