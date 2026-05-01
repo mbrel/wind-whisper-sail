@@ -27,13 +27,13 @@ interface GameState {
   rudderAngle: number; // degrees, signed; 0 = centered. Visual only.
   speed: number; // 0..1 normalized
   // Wind, in world coords. windDir = direction wind blows TOWARD, degrees.
-  // 90° = downward (default). Varies slowly with `windVariability`.
+  // 90° = downward (default). DETERMINISTIC: only changes when the player
+  // moves the wind-direction slider. No automatic drift / shifts / gusts.
   windDir: number;
-  windDirTarget: number;
-  windStrength: number; // current smoothed strength (0.5..1.5)
-  windStrengthTarget: number;
-  windShiftTimer: number; // seconds until next target reroll
-  windPhase: number; // accumulator driving the wind-line scroll animation
+  windStrength: number; // 0.5..1.5; only changes via the intensity slider.
+  windPhase: number; // VISUAL ONLY: accumulator that scrolls the wind streaks
+                     // so a constant wind still looks like it's flowing. Does
+                     // not affect physics.
   waypoints: Waypoint[];
   currentTarget: number; // index of next waypoint to reach
   wake: Array<{ x: number; y: number; t: number }>;
@@ -56,10 +56,7 @@ function createInitialState(width: number, height: number): GameState {
     rudderAngle: 0,
     speed: 0,
     windDir: 90,
-    windDirTarget: 90,
     windStrength: 1.0,
-    windStrengthTarget: 1.0,
-    windShiftTimer: 0,
     windPhase: 0,
     waypoints,
     currentTarget: 1,
@@ -151,13 +148,14 @@ export function SailingGame() {
   const [needsFocus, setNeedsFocus] = useState(true);
   const [speedPct, setSpeedPct] = useState(0);
   const [windIntensity, setWindIntensity] = useState(60);
-  const [windVariability, setWindVariability] = useState(20);
+  // Wind direction in degrees, where wind blows TOWARD. 90 = downward (default).
+  const [windDirection, setWindDirection] = useState(90);
   // Refs so the animation loop reads the latest slider values without
   // resubscribing.
   const windIntensityRef = useRef(windIntensity);
-  const windVariabilityRef = useRef(windVariability);
+  const windDirectionRef = useRef(windDirection);
   windIntensityRef.current = windIntensity;
-  windVariabilityRef.current = windVariability;
+  windDirectionRef.current = windDirection;
 
   const resetGame = () => {
     const canvas = canvasRef.current;
@@ -281,32 +279,19 @@ export function SailingGame() {
         if (keysRef.current.has("ArrowDown")) rudderTarget = 15 * turnSign;
         s.rudderAngle += (rudderTarget - s.rudderAngle) * Math.min(1, dt * 8);
 
-        // Wind dynamics — driven by the two top sliders.
-        //   windIntensity (0–100): base strength. 60 → 1.0; ranges 0.6–1.4.
-        //   windVariability (0–100): how much/how often wind shifts in
-        //     direction AND strength. 0 = perfectly steady.
+        // Wind — STRICTLY player-controlled. Direction and strength are
+        // taken directly from the two sliders; there is no automatic drift,
+        // no random shifts, no gusts/lulls. If the player doesn't move a
+        // slider, the wind is exactly constant.
+        //   windIntensity (0–100): strength. 60 → 1.0; ranges 0.6–1.4.
+        //   windDirection (0–360): direction wind blows TOWARD, in degrees.
+        //                          90 = downward (default).
         const intensity01 = windIntensityRef.current / 100; // 0..1
-        const variability01 = windVariabilityRef.current / 100; // 0..1
-        const baseStrength = 0.6 + intensity01 * 0.8; // 0.6..1.4
+        s.windStrength = 0.6 + intensity01 * 0.8; // 0.6..1.4
+        s.windDir = ((windDirectionRef.current % 360) + 360) % 360;
 
-        s.windShiftTimer -= dt;
-        if (s.windShiftTimer <= 0) {
-          // Reroll targets. With high variability we reroll often and pick
-          // bigger swings; with low variability rerolls are rare and gentle.
-          const dirSwing = 25 * variability01; // up to ±25°
-          const strSwing = 0.25 * variability01; // up to ±0.25 around base
-          s.windDirTarget = 90 + (Math.random() * 2 - 1) * dirSwing;
-          s.windStrengthTarget =
-            baseStrength + (Math.random() * 2 - 1) * strSwing;
-          // Reroll interval: 1.5s (very shifty) → 12s (nearly steady).
-          s.windShiftTimer = 1.5 + (1 - variability01) * 10.5;
-        }
-        // Smoothly chase the targets. Direction eases at ~0.4/s, strength
-        // at ~0.6/s — slow enough to feel like real gusts/lifts.
-        s.windDir += (s.windDirTarget - s.windDir) * Math.min(1, dt * 0.5);
-        s.windStrength +=
-          (s.windStrengthTarget - s.windStrength) * Math.min(1, dt * 0.7);
-
+        // VISUAL ONLY: scroll the wind streaks at a constant rate so a
+        // constant wind still reads as "blowing". Does not affect physics.
         s.windPhase += dt * (0.6 + s.windStrength * 0.6);
 
         // Speed.
@@ -510,18 +495,18 @@ export function SailingGame() {
             </div>
             <div className="flex items-center gap-3">
               <span className="text-[10px] font-medium uppercase tracking-wider text-foreground/55">
-                Wind changes
+                Wind direction
               </span>
               <Slider
-                value={[windVariability]}
-                onValueChange={(v) => setWindVariability(v[0])}
+                value={[windDirection]}
+                onValueChange={(v) => setWindDirection(v[0])}
                 min={0}
-                max={100}
+                max={359}
                 step={1}
                 className="w-32"
               />
-              <span className="w-7 text-right font-mono text-xs tabular-nums text-foreground/80">
-                {windVariability}
+              <span className="w-9 text-right font-mono text-xs tabular-nums text-foreground/80">
+                {windDirection}°
               </span>
             </div>
           </div>
