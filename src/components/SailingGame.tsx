@@ -26,7 +26,13 @@ interface GameState {
   sailAngle: number; // 0 (centered) .. 90 (fully eased)
   rudderAngle: number; // degrees, signed; 0 = centered. Visual only.
   speed: number; // 0..1 normalized
-  windStrength: number; // constant 1.0 (variability removed)
+  // Wind, in world coords. windDir = direction wind blows TOWARD, degrees.
+  // 90° = downward (default). Varies slowly with `windVariability`.
+  windDir: number;
+  windDirTarget: number;
+  windStrength: number; // current smoothed strength (0.5..1.5)
+  windStrengthTarget: number;
+  windShiftTimer: number; // seconds until next target reroll
   windPhase: number; // accumulator driving the wind-line scroll animation
   waypoints: Waypoint[];
   currentTarget: number; // index of next waypoint to reach
