@@ -362,6 +362,46 @@ export function SailingGame() {
         </div>
       )}
 
+      {/* Wind controls — top-center. UI only for now (not wired into physics). */}
+      {!finished && (
+        <div className="absolute left-1/2 top-3 -translate-x-1/2 select-none rounded-xl bg-background/70 px-4 py-2.5 shadow-sm backdrop-blur-md">
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-5">
+            <div className="flex items-center gap-3">
+              <span className="text-[10px] font-medium uppercase tracking-wider text-foreground/55">
+                Wind intensity
+              </span>
+              <Slider
+                value={[windIntensity]}
+                onValueChange={(v) => setWindIntensity(v[0])}
+                min={0}
+                max={100}
+                step={1}
+                className="w-32"
+              />
+              <span className="w-7 text-right font-mono text-xs tabular-nums text-foreground/80">
+                {windIntensity}
+              </span>
+            </div>
+            <div className="flex items-center gap-3">
+              <span className="text-[10px] font-medium uppercase tracking-wider text-foreground/55">
+                Wind changes
+              </span>
+              <Slider
+                value={[windVariability]}
+                onValueChange={(v) => setWindVariability(v[0])}
+                min={0}
+                max={100}
+                step={1}
+                className="w-32"
+              />
+              <span className="w-7 text-right font-mono text-xs tabular-nums text-foreground/80">
+                {windVariability}
+              </span>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Subtle keyboard hints — desktop only; mobile already has on-screen buttons. */}
       <div className="pointer-events-none absolute bottom-3 right-3 hidden select-none font-mono text-[10px] leading-tight text-foreground/40 md:block">
         <div className="grid grid-cols-[auto_auto] gap-x-2 gap-y-0.5">
