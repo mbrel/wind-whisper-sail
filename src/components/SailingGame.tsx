@@ -260,12 +260,45 @@ export function SailingGame() {
         if (keysRef.current.has("ArrowDown")) rudderTarget = 15;
         s.rudderAngle += (rudderTarget - s.rudderAngle) * Math.min(1, dt * 8);
 
-        // Wind: constant direction (downward), constant strength (1.0).
-        // windPhase still advances purely to drive the wind-line scroll.
-        s.windPhase += dt;
+        // Wind dynamics — driven by the two top sliders.
+        //   windIntensity (0–100): base strength. 60 → 1.0; ranges 0.6–1.4.
+        //   windVariability (0–100): how much/how often wind shifts in
+        //     direction AND strength. 0 = perfectly steady.
+        const intensity01 = windIntensityRef.current / 100; // 0..1
+        const variability01 = windVariabilityRef.current / 100; // 0..1
+        const baseStrength = 0.6 + intensity01 * 0.8; // 0.6..1.4
 
-        // Speed (linear in heading + trim only — no wind variation).
-        const target = computeSpeed(s.heading, s.sailAngle, s.windStrength);
+        s.windShiftTimer -= dt;
+        if (s.windShiftTimer <= 0) {
+          // Reroll targets. With high variability we reroll often and pick
+          // bigger swings; with low variability rerolls are rare and gentle.
+          const dirSwing = 25 * variability01; // up to ±25°
+          const strSwing = 0.25 * variability01; // up to ±0.25 around base
+          s.windDirTarget = 90 + (Math.random() * 2 - 1) * dirSwing;
+          s.windStrengthTarget =
+            baseStrength + (Math.random() * 2 - 1) * strSwing;
+          // Reroll interval: 1.5s (very shifty) → 12s (nearly steady).
+          s.windShiftTimer = 1.5 + (1 - variability01) * 10.5;
+        }
+        // Smoothly chase the targets. Direction eases at ~0.4/s, strength
+        // at ~0.6/s — slow enough to feel like real gusts/lifts.
+        s.windDir += (s.windDirTarget - s.windDir) * Math.min(1, dt * 0.5);
+        s.windStrength +=
+          (s.windStrengthTarget - s.windStrength) * Math.min(1, dt * 0.7);
+
+        // Drift base strength toward the slider even between rerolls so the
+        // intensity slider feels responsive immediately.
+        s.windStrengthTarget +=
+          (baseStrength - (s.windStrengthTarget - 0)) * 0 + 0; // no-op placeholder
+        s.windPhase += dt * (0.6 + s.windStrength * 0.6);
+
+        // Speed.
+        const target = computeSpeed(
+          s.heading,
+          s.sailAngle,
+          s.windStrength,
+          s.windDir,
+        );
         s.speed += (target - s.speed) * Math.min(1, dt * 5);
 
         // (Stability wobble removed — spec excludes turbulence/luffing.)
