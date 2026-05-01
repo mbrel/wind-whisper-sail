@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { Slider } from "@/components/ui/slider";
 
 // World setup:
 // - Wind blows downward (from top to bottom). Wind direction = +y (90° in canvas coords).
