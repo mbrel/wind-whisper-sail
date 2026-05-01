@@ -286,10 +286,6 @@ export function SailingGame() {
         s.windStrength +=
           (s.windStrengthTarget - s.windStrength) * Math.min(1, dt * 0.7);
 
-        // Drift base strength toward the slider even between rerolls so the
-        // intensity slider feels responsive immediately.
-        s.windStrengthTarget +=
-          (baseStrength - (s.windStrengthTarget - 0)) * 0 + 0; // no-op placeholder
         s.windPhase += dt * (0.6 + s.windStrength * 0.6);
 
         // Speed.
