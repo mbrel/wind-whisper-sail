@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { Slider } from "@/components/ui/slider";
 
 // World setup:
 // - Wind blows downward (from top to bottom). Wind direction = +y (90° in canvas coords).
@@ -128,6 +129,8 @@ export function SailingGame() {
   const [finished, setFinished] = useState(false);
   const [needsFocus, setNeedsFocus] = useState(true);
   const [speedPct, setSpeedPct] = useState(0);
+  const [windIntensity, setWindIntensity] = useState(60);
+  const [windVariability, setWindVariability] = useState(20);
 
   const resetGame = () => {
     const canvas = canvasRef.current;
@@ -355,6 +358,46 @@ export function SailingGame() {
                       : "oklch(0.55 0.15 150)",
               }}
             />
+          </div>
+        </div>
+      )}
+
+      {/* Wind controls — top-center. UI only for now (not wired into physics). */}
+      {!finished && (
+        <div className="absolute left-1/2 top-3 -translate-x-1/2 select-none rounded-xl bg-background/70 px-4 py-2.5 shadow-sm backdrop-blur-md">
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-5">
+            <div className="flex items-center gap-3">
+              <span className="text-[10px] font-medium uppercase tracking-wider text-foreground/55">
+                Wind intensity
+              </span>
+              <Slider
+                value={[windIntensity]}
+                onValueChange={(v) => setWindIntensity(v[0])}
+                min={0}
+                max={100}
+                step={1}
+                className="w-32"
+              />
+              <span className="w-7 text-right font-mono text-xs tabular-nums text-foreground/80">
+                {windIntensity}
+              </span>
+            </div>
+            <div className="flex items-center gap-3">
+              <span className="text-[10px] font-medium uppercase tracking-wider text-foreground/55">
+                Wind changes
+              </span>
+              <Slider
+                value={[windVariability]}
+                onValueChange={(v) => setWindVariability(v[0])}
+                min={0}
+                max={100}
+                step={1}
+                className="w-32"
+              />
+              <span className="w-7 text-right font-mono text-xs tabular-nums text-foreground/80">
+                {windVariability}
+              </span>
+            </div>
           </div>
         </div>
       )}
