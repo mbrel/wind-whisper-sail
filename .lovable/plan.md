@@ -1,61 +1,43 @@
 ## Goal
 
-Add a heeling-driven failure state to the sailing simulation. The boat will tilt visibly under load, lose control if heel goes critical, and capsize if the player doesn't ease the sail or bear away in time. All existing mechanics (no-go zone, wind sliders, controls, waypoints, compass) stay untouched.
+Add a validation + testing layer around the existing heeling/capsize system without touching its mechanics. Two deliverables:
 
-## Changes — `src/components/SailingGame.tsx`
+1. **Automated scenario tests** that lock in the documented behavior (stable baseline, over-trim capsize, recovery, gust spike, threshold edge, delayed recovery, smooth transitions, anti-exploit).
+2. **Optional in-app debug overlay** (toggle with `D`) that visualizes heel level, threshold zones, critical timer, and capsize state for manual validation.
 
-### 1. State additions (`GameState` + `createInitialState`)
-- `heel: number` — current heel, 0..1 (smoothed, signed-leeward magnitude).
-- `capsized: boolean` — failure state flag.
-- `capsizeTimer: number` — seconds remaining in capsized state (auto-reset).
-- `criticalTimer: number` — seconds spent above critical heel (drives capsize trigger).
-- `splashes: Array<{x,y,t}>` — short-lived water-splash particles for critical-heel feedback.
+No changes to physics constants, control feel, wind model, sail rendering, or capsize behavior.
 
-### 2. Constants
-```
-HEEL_CRITICAL = 0.7      // above this = critical, reduced control
-HEEL_CAPSIZE  = 0.95     // sustained above this triggers capsize
-CAPSIZE_HOLD  = 1.2      // seconds above HEEL_CAPSIZE before tipping over
-CAPSIZE_RESET = 3.0      // seconds before auto-recovery
-```
+## Changes
 
-### 3. Heel model (new local helper `computeHeelTarget`)
-Uses the same inputs the spec calls out — wind strength, over-trim, point of sail. A rough shape:
-- `intoWind = 180 - angleToWind`
-- `optimalSail = clamp(intoWind/2, 5, 85)`
-- `overTrim = max(0, optimalSail - sailAngle)` (sail too tight)
-- `loadFactor` peaks on close-hauled in strong wind, low on broad reach/run
-- `heelTarget = clamp( (overTrim/40) * windStrength * loadFactor + closeHauledBonus, 0, 1.2 )`
-- Eased sail OR bearing away → heelTarget drops, heel smooths back down.
+### 1. Extract heel logic into a testable module — `src/lib/sailing/physics.ts`
+- Add `computeHeelTarget(heading, sailAngle, windStrength, windDir)` mirroring the function currently inlined in `SailingGame.tsx` (lines 226–258), plus the `HEEL_CRITICAL`, `HEEL_CAPSIZE`, `CAPSIZE_HOLD`, `CAPSIZE_RESET` constants and a small `simulateHeel(steps, dtPerStep, inputsFn)` helper that runs the same smoothing + critical-timer state machine used in the game loop. This keeps the loop in `SailingGame.tsx` as the single source of truth visually, while letting tests drive the same formula deterministically.
+- Update `SailingGame.tsx` to import `computeHeelTarget` and the constants from `physics.ts` instead of re-declaring them. Pure refactor, no behavior change.
 
-Smooth `s.heel` toward `heelTarget` each frame (faster up, slower down so gusts spike but recovery feels physical).
+### 2. Tests — `src/lib/sailing/__tests__/heel.test.ts` (vitest)
+One `describe` block per scenario from the spec:
 
-### 4. Update loop wiring (around lines 305–474)
-- Compute `heelTarget`, smooth `s.heel`.
-- Track `criticalTimer`: increment while `heel > HEEL_CAPSIZE`, decay otherwise. When it exceeds `CAPSIZE_HOLD`, set `capsized = true`, `capsizeTimer = CAPSIZE_RESET`.
-- **Critical heel effects** (when `heel > HEEL_CRITICAL` and not capsized):
-  - Multiply `steerInput` and `trimInput` responsiveness by `0.3..0.6` (reduced control).
-  - Apply mild speed instability: multiply target speed by `1 - (heel - 0.7) * 0.6`.
-  - Spawn occasional `splashes` at the leeward rail.
-- **Capsized state**:
-  - Skip steering, trim, and wind-driven motion (boat drifts to a stop via existing speed smoothing toward 0; force `target = 0`).
-  - Decrement `capsizeTimer`. When it reaches 0: clear `capsized`, reset `heel = 0.2`, `sailAngle = OPTIMAL_SAIL` (so the player isn't immediately re-capsized), `speed = 0`.
-- Player can also tap any control to trigger a manual reset (optional: add `R` key + reuse existing touch-tap to clear capsize early).
+- **Stable baseline** — wind 1.0, beam reach (heading perpendicular to wind), sail at optimal: assert `heelTarget < 0.2` and `simulateHeel` never crosses `HEEL_CRITICAL` over 5 s.
+- **Over-trim close-hauled** — wind 1.4, close-hauled, sail = 0: assert heel monotonically rises, crosses `HEEL_CRITICAL` within ~1 s, then capsizes within `CAPSIZE_HOLD + ε`.
+- **Recovery** — start from scenario 2 state, then ease sail to optimal + bear away to beam reach: assert heel decays below `HEEL_CRITICAL` within 2 s and capsize never triggers.
+- **Gust** — wind ramps 1.0 → 1.4 over 0.4 s on close-hauled trimmed sail: assert heel spikes but stays below `HEEL_CAPSIZE` for at least `CAPSIZE_HOLD` (player has reaction window).
+- **Threshold edge** — hold inputs that produce `heelTarget ≈ HEEL_CRITICAL ± 0.02` for 3 s: assert no oscillation in critical-timer (stays near 0, no false capsize).
+- **Delayed recovery** — capsize-inducing inputs for `CAPSIZE_HOLD + 0.5 s` then ease: assert capsize fired (point of no return).
+- **Smooth transitions** — sweep heading 90° → 150° linearly over 4 s with steady trim: assert frame-to-frame `|Δheel| < 0.05` (no jumps).
+- **Anti-exploit** — alternate sail trim 0 ↔ 90 every 50 ms for 3 s: assert heel stays bounded (no NaN, no negative, capsizeTimer never resets mid-capsize).
 
-### 5. Visual feedback (`drawBoat`, around lines 1183–1301)
-- Apply a `ctx.scale(1, 1 - heel * 0.45)` and small `ctx.translate` after the heading rotation so the hull visibly leans on the leeward side. Sail belly already shrinks naturally via existing logic; no change there.
-- When `capsized`: rotate the whole boat ~75° toward leeward, fade hull to a duller tone, and draw a small "capsized" splash ring. No textual overlay.
-- Render `splashes` (short white arc particles at the rail) to telegraph instability before capsize.
-- Keep all current sail/luffing logic intact.
+All tests run via `bunx vitest run`.
 
-### 6. No UI / no intrusive warnings
-Per spec: feedback is physical — tilt, splash, sluggish controls. No new banners or modals. Existing feedback strings in `computeSpeed` are untouched.
+### 3. Optional debug overlay — `src/components/SailingGame.tsx`
+- Add `debug` boolean to `GameState` (default `false`). Toggle with `D` key (handled in existing `keydown` listener).
+- New `drawDebug(ctx, s)` called at the end of the canvas render when `s.debug` is true. Renders, top-left:
+  - Numeric heel (2 decimals), critical timer, capsize timer, capsized flag.
+  - A vertical bar 0..1.2 with green/yellow/red bands at `HEEL_CRITICAL` and `HEEL_CAPSIZE`, current heel as a marker.
+- Pure overlay; off by default; never shown to end users unless they press `D`.
 
 ## Out of scope
-- Wind, controls, waypoints, no-go zone behavior, compass, i18n strings.
-- `src/lib/sailing/physics.ts` is not used by the live loop here (the component has its own `computeSpeed`), so no edits there.
+- Wind/controls/no-go/compass/i18n/sail rendering: untouched.
+- No new UI buttons, no balance changes, no new dependencies (vitest is already available via `bunx vitest`).
 
-## Validation scenarios
-- **A**: windStrength=1.4, sailAngle≈0, heading close-hauled → heel rises past 0.7 (sluggish controls + splashes), and within ~1.2s of staying past 0.95 → capsize → auto-reset after 3s.
-- **B**: windStrength=1.0, broad reach, sail eased → heel stays well under 0.5, no warnings.
-- **C**: Player eases sail or bears away while in critical zone → heel decays, capsize avoided.
+## Validation
+- `bunx vitest run` — all scenario tests pass.
+- Manual: press `D` in the preview, run through scenarios 1–8, confirm the overlay matches expected behavior.
