@@ -128,8 +128,14 @@ function createInitialState(width: number, height: number): GameState {
     currentTarget: 1,
     wake: [],
     ripples: [],
+    splashes: [],
     bounceCooldown: 0,
     finished: false,
+    heel: 0,
+    heelSide: 1,
+    criticalTimer: 0,
+    capsized: false,
+    capsizeTimer: 0,
   };
 }
 
