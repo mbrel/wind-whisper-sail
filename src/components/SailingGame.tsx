@@ -61,6 +61,11 @@ const T = STRINGS[LANG];
 const TURN_RATE = 60; // deg/sec
 const NOGO_THRESHOLD = 140; // deg; angleToWind above this = no-go zone
 const NOGO_BEAR_RATE = 18; // deg/sec; auto bear-away while in no-go
+// Tacking: short grace window where the boat can cross head-to-wind without
+// being penalised, provided it's moving fast and the player keeps turning.
+const TACK_WINDOW = 1.2;     // seconds of no-go grace
+const TACK_MIN_SPEED = 0.35; // normalized speed required to start a tack
+const TACK_FAIL_SPEED = 0.12; // mid-tack speed floor; below this the tack stalls
 const TRIM_RATE = 60; // deg/sec
 const MAX_SAIL = 85;
 const MAX_SPEED_PXPS = 25;
@@ -107,6 +112,12 @@ interface GameState {
   capsized: boolean;
   capsizeTimer: number;    // seconds remaining until auto-recovery
   capsizeAnim: number;     // 0..1; visual tip-over progress (fast up, slow down)
+  // Tacking: timer counts down while a tack is in progress; tackDir records
+  // the rotation sign so we can detect oscillation; prevAWind tracks last
+  // frame's angle-to-wind for "approaching head-to-wind" detection.
+  tackTimer: number;
+  tackDir: -1 | 0 | 1;
+  prevAWind: number;
   debug: boolean;          // toggled with D — overlay only, no gameplay effect
 }
 
@@ -139,6 +150,9 @@ function createInitialState(width: number, height: number): GameState {
     capsized: false,
     capsizeTimer: 0,
     capsizeAnim: 0,
+    tackTimer: 0,
+    tackDir: 0,
+    prevAWind: 0,
     debug: false,
   };
 }
@@ -466,10 +480,42 @@ export function SailingGame() {
         // so a stuck boat naturally falls off and recovers. Player input still
         // applies on top, so deliberate orzar is not blocked entirely.
         const aWind = angleToWind(s.heading, s.windDir);
-        if (!s.capsized && aWind > NOGO_THRESHOLD) {
+
+        // Tack detection: starting a continuous fast turn through the wind
+        // opens a short grace window during which no-go penalties are
+        // suspended. The sail trim itself is never auto-adjusted.
+        const steerSign = Math.sign(turnSign * steerInput) as -1 | 0 | 1;
+        if (
+          s.tackTimer <= 0 &&
+          !s.capsized &&
+          s.speed > TACK_MIN_SPEED &&
+          aWind > NOGO_THRESHOLD - 15 &&
+          aWind > s.prevAWind &&
+          Math.abs(steerInput) > 0.1
+        ) {
+          s.tackTimer = TACK_WINDOW;
+          s.tackDir = steerSign;
+        }
+
+        if (s.tackTimer > 0) {
+          s.tackTimer -= dt;
+          // Cancel the tack if the player reverses steering (oscillation)
+          // or if the boat bleeds below the fail floor mid-turn.
+          const reversed =
+            steerSign !== 0 && s.tackDir !== 0 && steerSign === -s.tackDir;
+          if (reversed || s.speed < TACK_FAIL_SPEED) {
+            s.tackTimer = 0;
+            s.tackDir = 0;
+          } else if (aWind < NOGO_THRESHOLD - 5) {
+            // Boat is clearly through onto the new tack — end early.
+            s.tackTimer = 0;
+            s.tackDir = 0;
+          }
+        } else if (!s.capsized && aWind > NOGO_THRESHOLD) {
           const depth = Math.min(1, (aWind - NOGO_THRESHOLD) / 40);
           s.heading -= turnSign * NOGO_BEAR_RATE * dt * depth;
         }
+        s.prevAWind = aWind;
 
         // Heel update — leeward side derived from wind side relative to bow.
         const relRadH = ((s.windDir - s.heading) * Math.PI) / 180;
@@ -534,6 +580,11 @@ export function SailingGame() {
           s.windStrength,
           s.windDir,
         );
+        // While tacking, suppress the no-go negative drift — the boat coasts
+        // through head-to-wind on its existing momentum instead of stalling.
+        if (s.tackTimer > 0 && target < 0) {
+          target = Math.max(0.15, s.speed - dt * 0.4);
+        }
         // Critical heel makes speed unstable + reduced.
         if (!s.capsized && s.heel > HEEL_CRITICAL) {
           const drag = 1 - Math.min(0.55, (s.heel - HEEL_CRITICAL) * 0.9);
@@ -1525,7 +1576,8 @@ function drawBoat(ctx: CanvasRenderingContext2D, s: GameState) {
   const side = 1; // local +y side, fixed
   const sailLen = 40;
   // Luffing: when in no-go, the sail flaps and deflates.
-  const luffing = inNoGo(s.heading, s.windDir);
+  // Luffing is suppressed during a tack — sail keeps drawing through the turn.
+  const luffing = inNoGo(s.heading, s.windDir) && s.tackTimer <= 0;
   const luffWobble = luffing ? Math.sin(performance.now() / 80) * 0.25 : 0;
   // Slack while capsized: sail loses tension, flaps slowly, belly collapses.
   const slack = Math.max(0, Math.min(1, (s.capsizeAnim - 0.3) / 0.7));
