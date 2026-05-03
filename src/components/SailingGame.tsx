@@ -150,6 +150,9 @@ function createInitialState(width: number, height: number): GameState {
     capsized: false,
     capsizeTimer: 0,
     capsizeAnim: 0,
+    tackTimer: 0,
+    tackDir: 0,
+    prevAWind: 0,
     debug: false,
   };
 }
