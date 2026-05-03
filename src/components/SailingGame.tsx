@@ -144,6 +144,12 @@ export function SailingGame() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const stateRef = useRef<GameState | null>(null);
   const keysRef = useRef<Set<string>>(new Set());
+  // Continuous touch axes (-1..1). steer: +1 = orzar (toward wind), -1 = arribar.
+  // trim: +1 = amollar (ease out), -1 = cazar (sheet in).
+  const axisRef = useRef<{ steer: number; trim: number }>({ steer: 0, trim: 0 });
+  const [touchIndicator, setTouchIndicator] = useState<
+    { startX: number; startY: number; x: number; y: number } | null
+  >(null);
   const [finished, setFinished] = useState(false);
   const [needsFocus, setNeedsFocus] = useState(true);
   const [speedPct, setSpeedPct] = useState(0);
@@ -257,26 +263,26 @@ export function SailingGame() {
         // the bow toward the wind-from vector regardless of orientation.
         const turnSign = cross >= 0 ? 1 : -1;
 
-        if (keysRef.current.has("ArrowUp")) {
-          // Toward wind: rotate toward the wind-from direction.
-          s.heading += turnSign * TURN_RATE * dt;
-        }
-        if (keysRef.current.has("ArrowDown")) {
-          // Away from wind: opposite rotation.
-          s.heading -= turnSign * TURN_RATE * dt;
-        }
-        if (keysRef.current.has("ArrowLeft")) {
-          s.sailAngle = Math.max(0, s.sailAngle - TRIM_RATE * dt);
-        }
-        if (keysRef.current.has("ArrowRight")) {
-          s.sailAngle = Math.min(MAX_SAIL, s.sailAngle + TRIM_RATE * dt);
-        }
+        // Combine keyboard (digital) and touch axes (analog -1..1).
+        const ax = axisRef.current;
+        let steerInput = 0; // +1 orzar, -1 arribar
+        if (keysRef.current.has("ArrowUp")) steerInput += 1;
+        if (keysRef.current.has("ArrowDown")) steerInput -= 1;
+        steerInput += ax.steer;
+        steerInput = Math.max(-1, Math.min(1, steerInput));
+
+        let trimInput = 0; // +1 amollar (ease), -1 cazar (sheet in)
+        if (keysRef.current.has("ArrowRight")) trimInput += 1;
+        if (keysRef.current.has("ArrowLeft")) trimInput -= 1;
+        trimInput += ax.trim;
+        trimInput = Math.max(-1, Math.min(1, trimInput));
+
+        s.heading += turnSign * TURN_RATE * dt * steerInput;
+        s.sailAngle = Math.max(0, Math.min(MAX_SAIL, s.sailAngle + TRIM_RATE * dt * trimInput));
 
         // Rudder visual: tilts based on which way we're actually rotating,
         // so the tiller flips correctly after a tack.
-        let rudderTarget = 0;
-        if (keysRef.current.has("ArrowUp")) rudderTarget = -15 * turnSign;
-        if (keysRef.current.has("ArrowDown")) rudderTarget = 15 * turnSign;
+        const rudderTarget = -15 * turnSign * steerInput;
         s.rudderAngle += (rudderTarget - s.rudderAngle) * Math.min(1, dt * 8);
 
         // Wind — STRICTLY player-controlled. Direction and strength are
@@ -418,15 +424,6 @@ export function SailingGame() {
     };
   }, []);
 
-  const pressKey = (key: string, down: boolean) => {
-    if (down) {
-      keysRef.current.add(key);
-      setNeedsFocus(false);
-    } else {
-      keysRef.current.delete(key);
-    }
-  };
-
   return (
     <div
       className="relative h-screen w-screen overflow-hidden bg-[oklch(0.92_0.04_220)]"
@@ -516,8 +513,8 @@ export function SailingGame() {
         </div>
       )}
 
-      {/* Subtle keyboard hints — desktop only; mobile already has on-screen buttons. */}
-      <div className="pointer-events-none absolute bottom-3 right-3 hidden select-none font-mono text-[10px] leading-tight text-foreground/40 md:block">
+      {/* Control legend — bottom-right. Same content on mobile and desktop. */}
+      <div className="pointer-events-none absolute bottom-3 right-3 select-none rounded-lg bg-background/60 px-2.5 py-1.5 font-mono text-[10px] leading-tight text-foreground/60 backdrop-blur-sm">
         <div className="grid grid-cols-[auto_auto] gap-x-2 gap-y-0.5">
           <span className="text-right">↑</span><span>Orzar</span>
           <span className="text-right">↓</span><span>Arribar</span>
@@ -526,12 +523,16 @@ export function SailingGame() {
         </div>
       </div>
 
-      <TouchControls onPress={pressKey} />
-
+      <TouchSurface
+        axisRef={axisRef}
+        setIndicator={setTouchIndicator}
+        indicator={touchIndicator}
+        onActivity={() => setNeedsFocus(false)}
+      />
 
       {needsFocus && !finished && (
-        <div className="pointer-events-none absolute bottom-4 left-1/2 -translate-x-1/2 rounded-full bg-foreground/70 px-3 py-1 text-xs text-background">
-          Use arrows or on-screen controls
+        <div className="pointer-events-none absolute bottom-16 left-1/2 -translate-x-1/2 rounded-full bg-foreground/70 px-3 py-1 text-xs text-background">
+          Arrows or drag anywhere
         </div>
       )}
 
@@ -552,81 +553,122 @@ export function SailingGame() {
   );
 }
 
-// ===== Touch controls =====
+// ===== Touch surface (drag-anywhere joystick) =====
+//
+// Mobile-only full-screen drag handler. Maps the displacement of the active
+// finger from its touch-start point into two analog axes:
+//   horizontal drag → trim  (right = amollar / ease, left = cazar / sheet in)
+//   vertical drag   → steer (up = orzar / toward wind, down = arribar)
+// Dead zone of 12px around the start, full input at 80px+. Released = zero.
 
-function TouchControls({
-  onPress,
+const TOUCH_DEAD = 12;
+const TOUCH_MAX = 80;
+
+function TouchSurface({
+  axisRef,
+  setIndicator,
+  indicator,
+  onActivity,
 }: {
-  onPress: (key: string, down: boolean) => void;
+  axisRef: React.MutableRefObject<{ steer: number; trim: number }>;
+  setIndicator: (v: { startX: number; startY: number; x: number; y: number } | null) => void;
+  indicator: { startX: number; startY: number; x: number; y: number } | null;
+  onActivity: () => void;
 }) {
-  const bind = (key: string) => {
-    const press = (e: React.PointerEvent) => {
-      e.preventDefault();
-      (e.target as Element).setPointerCapture?.(e.pointerId);
-      onPress(key, true);
-    };
-    const release = (e: React.PointerEvent) => {
-      e.preventDefault();
-      onPress(key, false);
-    };
-    return {
-      onPointerDown: press,
-      onPointerUp: release,
-      onPointerCancel: release,
-      onPointerLeave: release,
-    };
+  const activePointer = useRef<number | null>(null);
+  const startRef = useRef<{ x: number; y: number } | null>(null);
+
+  const reset = () => {
+    activePointer.current = null;
+    startRef.current = null;
+    axisRef.current.steer = 0;
+    axisRef.current.trim = 0;
+    setIndicator(null);
   };
 
-  const btn =
-    "flex items-center justify-center rounded-full bg-foreground/15 text-background backdrop-blur-md select-none active:bg-foreground/30 transition shadow-md";
+  const onPointerDown = (e: React.PointerEvent) => {
+    if (e.pointerType === "mouse") return; // touch / pen only
+    if (activePointer.current !== null) return;
+    e.preventDefault();
+    (e.target as Element).setPointerCapture?.(e.pointerId);
+    activePointer.current = e.pointerId;
+    startRef.current = { x: e.clientX, y: e.clientY };
+    setIndicator({ startX: e.clientX, startY: e.clientY, x: e.clientX, y: e.clientY });
+    onActivity();
+  };
+
+  const onPointerMove = (e: React.PointerEvent) => {
+    if (e.pointerId !== activePointer.current || !startRef.current) return;
+    e.preventDefault();
+    const dx = e.clientX - startRef.current.x;
+    const dy = e.clientY - startRef.current.y;
+    const mapAxis = (d: number) => {
+      const sign = Math.sign(d);
+      const mag = Math.max(0, Math.abs(d) - TOUCH_DEAD);
+      return sign * Math.min(1, mag / (TOUCH_MAX - TOUCH_DEAD));
+    };
+    // trim: +x = right = amollar (+1)
+    axisRef.current.trim = mapAxis(dx);
+    // steer: -y (drag up) = orzar (+1)
+    axisRef.current.steer = mapAxis(-dy);
+    setIndicator({
+      startX: startRef.current.x,
+      startY: startRef.current.y,
+      x: e.clientX,
+      y: e.clientY,
+    });
+  };
+
+  const onPointerUp = (e: React.PointerEvent) => {
+    if (e.pointerId !== activePointer.current) return;
+    reset();
+  };
 
   return (
-    <div
-      className="pointer-events-none absolute inset-x-0 bottom-0 flex md:hidden [@media(pointer:fine)_and_(min-width:768px)]:hidden items-end justify-between p-4 pb-6"
-      style={{ touchAction: "none" }}
-    >
-      {/* Sail trim — left */}
-      <div className="pointer-events-auto flex flex-col items-center gap-2">
-        <button
-          aria-label="Trim sail in"
-          className={`${btn} h-14 w-14 text-2xl`}
-          {...bind("ArrowLeft")}
-        >
-          ▲
-        </button>
-        <span className="rounded bg-foreground/40 px-2 py-0.5 text-[10px] uppercase tracking-wider text-background">
-          Sail
-        </span>
-        <button
-          aria-label="Ease sail out"
-          className={`${btn} h-14 w-14 text-2xl`}
-          {...bind("ArrowRight")}
-        >
-          ▼
-        </button>
-      </div>
-
-      {/* Steering — right */}
-      <div className="pointer-events-auto flex flex-col items-center gap-2">
-        <button
-          aria-label="Head up (toward wind)"
-          className={`${btn} h-16 w-16 text-2xl`}
-          {...bind("ArrowUp")}
-        >
-          ▲
-        </button>
-        <span className="rounded bg-foreground/40 px-2 py-0.5 text-[10px] uppercase tracking-wider text-background">
-          Steer
-        </span>
-        <button
-          aria-label="Bear away (with wind)"
-          className={`${btn} h-16 w-16 text-2xl`}
-          {...bind("ArrowDown")}
-        >
-          ▼
-        </button>
-      </div>
-    </div>
+    <>
+      <div
+        className="absolute inset-0 md:hidden"
+        style={{ touchAction: "none" }}
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={onPointerUp}
+        onPointerCancel={onPointerUp}
+      />
+      {indicator && (
+        <div className="pointer-events-none absolute inset-0 md:hidden">
+          {/* Origin ring */}
+          <div
+            className="absolute rounded-full border-2 border-foreground/40 bg-foreground/5"
+            style={{
+              left: indicator.startX - TOUCH_MAX,
+              top: indicator.startY - TOUCH_MAX,
+              width: TOUCH_MAX * 2,
+              height: TOUCH_MAX * 2,
+            }}
+          />
+          {/* Dead-zone ring */}
+          <div
+            className="absolute rounded-full border border-foreground/30"
+            style={{
+              left: indicator.startX - TOUCH_DEAD,
+              top: indicator.startY - TOUCH_DEAD,
+              width: TOUCH_DEAD * 2,
+              height: TOUCH_DEAD * 2,
+            }}
+          />
+          {/* Finger dot */}
+          <div
+            className="absolute rounded-full bg-foreground/70"
+            style={{
+              left: indicator.x - 10,
+              top: indicator.y - 10,
+              width: 20,
+              height: 20,
+            }}
+          />
+        </div>
+      )}
+    </>
   );
 }
 
