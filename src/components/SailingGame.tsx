@@ -580,6 +580,11 @@ export function SailingGame() {
           s.windStrength,
           s.windDir,
         );
+        // While tacking, suppress the no-go negative drift — the boat coasts
+        // through head-to-wind on its existing momentum instead of stalling.
+        if (s.tackTimer > 0 && target < 0) {
+          target = Math.max(0.15, s.speed - dt * 0.4);
+        }
         // Critical heel makes speed unstable + reduced.
         if (!s.capsized && s.heel > HEEL_CRITICAL) {
           const drag = 1 - Math.min(0.55, (s.heel - HEEL_CRITICAL) * 0.9);
