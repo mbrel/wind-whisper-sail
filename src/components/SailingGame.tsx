@@ -1330,13 +1330,13 @@ function drawWindField(
   // logic draws DOWNWARD streaks (toward +y) in a band along the top of the
   // canvas. We translate to screen center, rotate by (windDir - 90°), and
   // use a square coverage area large enough to fill the screen at any angle.
-  const lineCount = Math.round(6 + s.windStrength * 4); // gust → more lanes
-  const totalLanes = Math.max(4, lineCount);
+  const lineCount = Math.round(14 + s.windStrength * 6); // gust → more lanes
+  const totalLanes = Math.max(8, lineCount);
 
-  const lineWidth = 1.3;
-  const baseAlpha = Math.min(0.32, 0.08 + s.windStrength * 0.16);
+  const lineWidth = 1.0;
+  const baseAlpha = Math.min(0.18, 0.05 + s.windStrength * 0.1);
   const scrollSpeed = 100 + s.windStrength * 80; // px/sec, faster in gusts
-  const chevSpacing = Math.max(70, 140 - s.windStrength * 40);
+  const chevSpacing = Math.max(110, 180 - s.windStrength * 40);
 
   // Square covering the screen at any rotation.
   const coverage = Math.hypot(w, h) + 80;
