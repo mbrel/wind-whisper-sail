@@ -416,24 +416,13 @@ export function SailingGame() {
       const h = window.innerHeight;
 
       if (!s.finished) {
-        // Heading controls are WIND-RELATIVE, not screen-relative.
-        //   ArrowUp  (orzar)  → reduce angleToWind (turn toward the wind source)
-        //   ArrowDown(arribar)→ increase angleToWind (turn away from wind)
-        // We pick the rotation direction by the signed angle from the bow to
-        // the wind-FROM direction (windDir + 180°). Cross product sign tells
-        // us which way to spin to close that gap. This stays correct after
-        // tacking and after wind shifts.
-        const hRad = (s.heading * Math.PI) / 180;
-        const fromRad = ((s.windDir + 180) * Math.PI) / 180;
-        const bx = Math.cos(hRad), by = Math.sin(hRad);
-        const fx = Math.cos(fromRad), fy = Math.sin(fromRad);
-        // Cross-product sign: +1 if wind-from is to the boat's left (CCW),
-        //                    -1 if to the right (CW). 0 if exactly aligned.
-        const cross = bx * fy - by * fx;
-        // Canvas uses screen coordinates (y-down), which flips the cross-product
-        // handedness vs. standard math. Sign chosen so ArrowUp always rotates
-        // the bow toward the wind-from vector regardless of orientation.
-        const turnSign = cross >= 0 ? 1 : -1;
+        // Heading controls are WIND-RELATIVE in meaning, but input INTENT is
+        // wind-independent: ArrowUp = orzar (turn toward wind), ArrowDown =
+        // arribar (turn away). The rotation direction in heading-deg space
+        // is derived from the signed angle to the wind-FROM direction.
+        const headingToWind = signedHeadingToWind(s.heading, s.windDir);
+        // Sign the bow must rotate (in heading-deg space) to REDUCE aWind.
+        const towardWindDir = (Math.sign(headingToWind) || 1) as -1 | 1;
 
         // Combine keyboard (digital) and touch axes (analog -1..1).
         const ax = axisRef.current;
@@ -442,6 +431,12 @@ export function SailingGame() {
         if (keysRef.current.has("ArrowDown")) steerInput -= 1;
         steerInput += ax.steer;
         steerInput = Math.max(-1, Math.min(1, steerInput));
+
+        // Pure input intent — wind-independent, never flips at head-to-wind.
+        const steerSign = (Math.sign(steerInput) || 0) as -1 | 0 | 1;
+        // Player is actively turning toward the wind?
+        const isTurningTowardWind =
+          steerSign !== 0 && steerSign === Math.sign(headingToWind);
 
         let trimInput = 0; // +1 amollar (ease), -1 cazar (sheet in)
         if (keysRef.current.has("ArrowRight")) trimInput += 1;
