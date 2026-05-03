@@ -106,6 +106,7 @@ interface GameState {
   criticalTimer: number;   // seconds spent above HEEL_CAPSIZE
   capsized: boolean;
   capsizeTimer: number;    // seconds remaining until auto-recovery
+  debug: boolean;          // toggled with D — overlay only, no gameplay effect
 }
 
 function createInitialState(width: number, height: number): GameState {
@@ -136,6 +137,7 @@ function createInitialState(width: number, height: number): GameState {
     criticalTimer: 0,
     capsized: false,
     capsizeTimer: 0,
+    debug: false,
   };
 }
 
@@ -323,6 +325,10 @@ export function SailingGame() {
         e.preventDefault();
         keysRef.current.add(e.key);
         setNeedsFocus(false);
+      }
+      if (e.key === "d" || e.key === "D") {
+        const s = stateRef.current;
+        if (s) s.debug = !s.debug;
       }
     };
     const onKeyUp = (e: KeyboardEvent) => {
@@ -958,6 +964,47 @@ function draw(
 
   // Boat
   drawBoat(ctx, s);
+
+  // Optional debug overlay (toggle with D)
+  if (s.debug) drawDebug(ctx, s);
+}
+
+function drawDebug(ctx: CanvasRenderingContext2D, s: GameState) {
+  const x = 16, y = 16, w = 200, h = 110;
+  ctx.save();
+  ctx.fillStyle = "oklch(0.15 0.01 240 / 0.78)";
+  ctx.fillRect(x, y, w, h);
+  ctx.strokeStyle = "oklch(0.5 0.02 240 / 0.6)";
+  ctx.strokeRect(x, y, w, h);
+
+  ctx.fillStyle = "oklch(0.97 0.01 80)";
+  ctx.font = "11px ui-monospace, monospace";
+  ctx.textBaseline = "top";
+  ctx.fillText(`heel        ${s.heel.toFixed(2)}`, x + 8, y + 8);
+  ctx.fillText(`critTimer   ${s.criticalTimer.toFixed(2)}s`, x + 8, y + 22);
+  ctx.fillText(`capsTimer   ${s.capsizeTimer.toFixed(2)}s`, x + 8, y + 36);
+  ctx.fillText(`capsized    ${s.capsized ? "YES" : "no"}`, x + 8, y + 50);
+  ctx.fillText(`HEEL_CRIT ${HEEL_CRITICAL}  CAPS ${HEEL_CAPSIZE}`, x + 8, y + 64);
+
+  // Vertical heel bar at right side of the panel.
+  const barX = x + w - 24, barY = y + 8, barW = 14, barH = h - 16;
+  // Background bands: green (0..crit), yellow (crit..cap), red (cap..1.2)
+  const t = (v: number) => barY + barH - (Math.min(1.2, v) / 1.2) * barH;
+  ctx.fillStyle = "oklch(0.55 0.15 145 / 0.55)";
+  ctx.fillRect(barX, t(HEEL_CRITICAL), barW, barY + barH - t(HEEL_CRITICAL));
+  ctx.fillStyle = "oklch(0.75 0.15 85 / 0.55)";
+  ctx.fillRect(barX, t(HEEL_CAPSIZE), barW, t(HEEL_CRITICAL) - t(HEEL_CAPSIZE));
+  ctx.fillStyle = "oklch(0.6 0.2 25 / 0.55)";
+  ctx.fillRect(barX, barY, barW, t(HEEL_CAPSIZE) - barY);
+  // Frame
+  ctx.strokeStyle = "oklch(0.85 0.02 240 / 0.7)";
+  ctx.strokeRect(barX, barY, barW, barH);
+  // Current heel marker
+  const hy = t(s.heel);
+  ctx.fillStyle = "oklch(0.97 0.01 80)";
+  ctx.fillRect(barX - 3, hy - 1, barW + 6, 2);
+
+  ctx.restore();
 }
 
 // Five points of sail keyed off `angleToWind` directly.
