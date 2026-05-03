@@ -399,8 +399,31 @@ export function SailingGame() {
         trimInput += ax.trim;
         trimInput = Math.max(-1, Math.min(1, trimInput));
 
-        s.heading += turnSign * TURN_RATE * dt * steerInput;
-        s.sailAngle = Math.max(0, Math.min(MAX_SAIL, s.sailAngle + TRIM_RATE * dt * trimInput));
+        // Capsized: lock controls (no steering, no trimming, no forward force).
+        // Player can tap any control input to recover early; otherwise auto-reset.
+        if (s.capsized) {
+          const playerWants =
+            steerInput !== 0 || trimInput !== 0 ||
+            keysRef.current.has(" ") || keysRef.current.has("r") || keysRef.current.has("R");
+          s.capsizeTimer -= dt;
+          if (s.capsizeTimer <= 0 || playerWants) {
+            s.capsized = false;
+            s.capsizeTimer = 0;
+            s.criticalTimer = 0;
+            s.heel = 0.15;
+            s.sailAngle = OPTIMAL_SAIL;
+            s.speed = 0;
+          }
+          steerInput = 0;
+          trimInput = 0;
+        }
+
+        // Critical-heel: reduced control responsiveness.
+        const heelOver = Math.max(0, s.heel - HEEL_CRITICAL); // 0..0.3+
+        const ctrlScale = Math.max(0.3, 1 - heelOver * 2.0);
+
+        s.heading += turnSign * TURN_RATE * dt * steerInput * ctrlScale;
+        s.sailAngle = Math.max(0, Math.min(MAX_SAIL, s.sailAngle + TRIM_RATE * dt * trimInput * ctrlScale));
 
         // Rudder visual: tilts based on which way we're actually rotating,
         // so the tiller flips correctly after a tack.
@@ -426,27 +449,71 @@ export function SailingGame() {
         // so a stuck boat naturally falls off and recovers. Player input still
         // applies on top, so deliberate orzar is not blocked entirely.
         const aWind = angleToWind(s.heading, s.windDir);
-        if (aWind > NOGO_THRESHOLD) {
+        if (!s.capsized && aWind > NOGO_THRESHOLD) {
           const depth = Math.min(1, (aWind - NOGO_THRESHOLD) / 40);
           s.heading -= turnSign * NOGO_BEAR_RATE * dt * depth;
         }
 
+        // Heel update — leeward side derived from wind side relative to bow.
+        const relRadH = ((s.windDir - s.heading) * Math.PI) / 180;
+        s.heelSide = Math.sin(relRadH) >= 0 ? 1 : -1;
+        const heelTarget = s.capsized
+          ? 1.1
+          : computeHeelTarget(s.heading, s.sailAngle, s.windStrength, s.windDir);
+        // Faster up than down → gusts spike, recovery feels physical.
+        const heelRate = heelTarget > s.heel ? 2.5 : 1.4;
+        s.heel += (heelTarget - s.heel) * Math.min(1, dt * heelRate);
+
+        // Track time spent past the capsize threshold; tip over if sustained.
+        if (!s.capsized) {
+          if (s.heel > HEEL_CAPSIZE) {
+            s.criticalTimer += dt;
+            if (s.criticalTimer >= CAPSIZE_HOLD) {
+              s.capsized = true;
+              s.capsizeTimer = CAPSIZE_RESET;
+              s.speed = 0;
+              s.ripples.push({ x: s.boat.x, y: s.boat.y, t: 0 });
+            }
+          } else {
+            s.criticalTimer = Math.max(0, s.criticalTimer - dt * 1.5);
+          }
+        }
+
         // Speed.
-        const target = computeSpeed(
+        let target = computeSpeed(
           s.heading,
           s.sailAngle,
           s.windStrength,
           s.windDir,
         );
+        // Critical heel makes speed unstable + reduced.
+        if (!s.capsized && s.heel > HEEL_CRITICAL) {
+          const drag = 1 - Math.min(0.55, (s.heel - HEEL_CRITICAL) * 0.9);
+          const wobble = 1 + Math.sin(now / 90) * 0.08 * (s.heel - HEEL_CRITICAL);
+          target = target * drag * wobble;
+        }
+        if (s.capsized) target = 0;
         s.speed += (target - s.speed) * Math.min(1, dt * 5);
 
-        // (Stability wobble removed — spec excludes turbulence/luffing.)
+        // Splashes: spawn occasionally while heeled past critical.
+        if (!s.capsized && s.heel > HEEL_CRITICAL && Math.random() < dt * 6) {
+          const railRad = (s.heading * Math.PI) / 180 + s.heelSide * Math.PI / 2;
+          s.splashes.push({
+            x: s.boat.x + Math.cos(railRad) * 14,
+            y: s.boat.y + Math.sin(railRad) * 14,
+            t: 0,
+            side: s.heelSide,
+          });
+        }
+        for (const sp of s.splashes) sp.t += dt;
+        s.splashes = s.splashes.filter((sp) => sp.t < 0.7);
 
         // Move
         const rad = (s.heading * Math.PI) / 180;
         const v = s.speed * MAX_SPEED_PXPS;
         s.boat.x += Math.cos(rad) * v * dt;
         s.boat.y += Math.sin(rad) * v * dt;
+
 
         // Wake — length scales with speed only.
         if (s.speed > 0.01) {
