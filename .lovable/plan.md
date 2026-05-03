@@ -1,85 +1,62 @@
-## Replace wind-direction slider with a compass rose
+## Refactor HUD layout into three corner zones
 
-Switch the wind-direction control from a 0–359° slider to a draggable compass rose that uses the sailor convention "wind FROM". Internally the physics keeps the existing "wind TO" representation — we convert at the boundary.
+Goal: replace the current centered top panel (which stacks speed + wind strength + compass together) with three lightweight, corner-anchored zones, and reduce background wind density so the boat and point-of-sail overlay remain the focal point. No physics, controls, or i18n changes.
 
-### 1. New component `src/components/WindCompass.tsx`
-
-A self-contained SVG control:
-
-- Props: `value` (0..360, FROM-direction clockwise from North), `onChange`, optional `size`, `label`, `cardinalNames`.
-- Renders a circular dial with:
-  - Outer ring + 16 tick marks (cardinals heavier, intercardinals medium, octants light).
-  - N / E / S / W letter labels (N tinted red).
-  - A wind arrow that runs from the source point (the chosen FROM angle) through the centre, with an arrow head at the downwind end — so the visual flow direction matches the in-scene wind streaks.
-  - Small red dot at the source (where wind comes FROM).
-- Pointer interaction: pointerdown anywhere on the dial captures and starts drag; pointermove updates angle continuously via `atan2(dx, -dy)`; pointerup ends. Smooth, no quantisation. Keyboard support (`ArrowLeft/Right` ±5°).
-- Accessibility: `role="slider"`, `aria-valuemin/max/now`, `aria-valuetext` reading the cardinal name (e.g. "Wind from: NE").
-- Exports a small helper `cardinalFromDeg(deg, names)` returning one of N/NE/E/SE/S/SW/W/NW.
-
-### 2. Coordinate convention bridge
-
-Existing physics uses `windDir` = degrees in the canvas frame, where 0° points right (+x) and 90° points down (+y), and represents the direction wind blows TOWARD.
-
-Compass FROM (degrees clockwise from North/up) maps to canvas TOWARD as:
+### Final layout
 
 ```text
-windDir_canvas_TO = (windFrom + 90) mod 360
+┌─────────────────────────────────────────────────────────┐
+│ [Wind strength]                          [Wind compass] │
+│  top-left control                          top-right ctl│
+│                                                         │
+│                       (gameplay)                        │
+│                                                         │
+│ [Speed %]                              [Arrow legend]   │
+│  bottom-left passive                      bottom-right  │
+└─────────────────────────────────────────────────────────┘
 ```
 
-Why +90: compass-from "N" (up) means wind coming from above → blows downward → canvas 90°. Adding 180° for "TO" then –180° for swapping the screen-up vs canvas-up flip cancels out, leaving +90. Quick verification:
+- **Top-left — Wind strength** (control). Slim card with small label, slider, numeric value.
+- **Top-right — Wind direction compass** (control). The existing `WindCompass` component, no surrounding heavy panel.
+- **Bottom-left — Speed** (passive feedback). Smaller, lower-contrast, no interactive affordances. Compact bar + percentage.
+- **Bottom-right — Arrow key legend** (existing, unchanged).
 
-- FROM N (0°) → TO South in screen space → canvas 90° (down) ✓
-- FROM E (90°) → TO West → canvas 180° (left) ✓
-- FROM S (180°) → TO North → canvas 270° (up) ✓
-- FROM W (270°) → TO East → canvas 0° (right) ✓
+### Edits in `src/components/SailingGame.tsx`
 
-### 3. Edits in `src/components/SailingGame.tsx`
+Replace the current single HUD container (lines ~755–831) with four independently positioned blocks. All blocks use a lighter visual treatment:
 
-- **State rename** (around line 296–304):
-  - `windDirection` → `windFromDirection`, `setWindDirection` → `setWindFromDirection`. Default value changes from `90` to `0` (wind from North → blows down → matches existing default).
-  - Update the ref accordingly: `windFromDirectionRef`.
-- **Per-frame conversion** (line 473):
-  ```text
-  s.windDir = ((windFromDirectionRef.current + 90) % 360 + 360) % 360;
-  ```
-  All downstream physics keeps reading `s.windDir` unchanged — no other physics code touches.
-- **UI** (line 808–823): replace the entire `<Slider …windDirection… />` block with:
-  ```tsx
-  <WindCompass
-    value={windFromDirection}
-    onChange={setWindFromDirection}
-    label={t.windFrom}
-    cardinalNames={t.cardinals}
-  />
-  ```
-- **Imports**: add `import { WindCompass } from "./WindCompass";` at the top.
-- Remove the now-unused `<span>{windDirection}°</span>` block (the compass renders its own secondary degree label).
+- Container style: `rounded-lg bg-background/45 px-2.5 py-1.5 backdrop-blur-md ring-1 ring-foreground/5` (no shadow, less padding, lower opacity than the current `bg-background/70 shadow-sm`).
+- Mobile keeps the same anchors — corners are reachable; on small viewports we shrink the compass (`size={72}`) and the strength slider width (`w-28`).
 
-### 4. i18n strings (lines 13–48)
+Specifically:
 
-Add per language:
+1. **Top-left wind strength** — `absolute left-3 top-3 z-10 pointer-events-auto`. Inline row: tiny uppercase label, `Slider` (width `w-32 sm:w-36`), 2-digit numeric readout. Remove the `windStrength` outer wrapper that previously sat in the centered panel.
+2. **Top-right compass** — `absolute right-3 top-3 z-10 pointer-events-auto`. Just `<WindCompass …/>` inside the lighter container; reduce size to `size={84}` (mobile `size={72}`).
+3. **Bottom-left speed** — move from top-left to `absolute left-3 bottom-3 z-10 pointer-events-none select-none`. Visual hierarchy de-emphasised:
+   - smaller numeric (`text-base` instead of `text-2xl`),
+   - thinner bar (`h-1 w-24`),
+   - muted label (`text-foreground/45`),
+   - container `bg-background/35 ring-1 ring-foreground/5` (lighter than controls).
+4. **Bottom-right legend** — already in place; just lighten container to match (`bg-background/35`).
+5. Drop the centered wrapper `<div className="… sm:absolute sm:left-1/2 sm:top-3 …">` entirely.
+6. Remove the now-unused mobile-stack wrapper `<div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex flex-col gap-2 …">`. The four corner blocks are now siblings of the canvas.
 
-- en: `windFrom: "Wind from"`, `cardinals: ["N","NE","E","SE","S","SW","W","NW"]`
-- es: `windFrom: "Viento de"`, `cardinals: ["N","NE","E","SE","S","SO","O","NO"]`
+### Reduce background wind density
 
-Keep existing `windDirection` key — still used as the strength row label sibling for backward compat, can be removed or left.
+In `drawWindField` (lines ~1322–1416):
 
-### 5. In-scene wind streaks (no change needed)
+- Lane count: `Math.round(10 + s.windStrength * 6)` → `Math.round(6 + s.windStrength * 4)` (≈40% fewer lanes).
+- Streak base alpha: `Math.min(0.5, 0.15 + s.windStrength * 0.22)` → `Math.min(0.32, 0.08 + s.windStrength * 0.16)`.
+- Chevron alpha boost: `baseAlpha + 0.3` → `baseAlpha + 0.18`.
+- Chevron spacing: `Math.max(50, 110 - s.windStrength * 40)` → `Math.max(70, 140 - s.windStrength * 40)` (sparser arrows).
 
-The existing canvas streaks already render based on `s.windDir` (the TOWARD direction) — line 1368 `ctx.rotate(((s.windDir - 90) * Math.PI) / 180)`. Because we still write `s.windDir` correctly, arrows continue to point in the TOWARD (flow) direction. The compass shows FROM. The two are consistent — the arrow on the compass also visually flows away from the source through the centre, matching the scene streaks.
+Result: streaks remain readable for direction/strength but no longer compete with the boat or point-of-sail overlay.
 
-### 6. Optional: relative-wind hint
+### Out of scope
 
-Below the cardinal label, add a small secondary line `→ Beam` / `→ Close-hauled` etc., derived from the existing `pointOfSailZone(s.heading, s.windDir)` evaluated against the latest game state. This is optional polish — defer unless trivial. (We'll add it as a tiny `<span>` in the compass row reading from a ref, no extra subscriptions.)
-
-### 7. Validation
-
-- `bunx vitest run` — physics untouched, all 9 tests should still pass.
-- Manual: drag the compass arrow — wind streaks in the scene should rotate smoothly and continuously, with the source dot opposite to the flow direction.
-- Manual: set wind from N → streaks blow downward (current default). From E → streaks blow left. From W → streaks blow right.
-- Keyboard: focus compass, arrow keys nudge by 5°.
+- Physics, controls, i18n strings, sail trim behavior, tacking, point-of-sail overlay logic — unchanged.
+- The compass component itself — reused as-is, only its container and size change.
 
 ### Files
 
-- New: `src/components/WindCompass.tsx`
-- Edited: `src/components/SailingGame.tsx` (state rename, conversion at line 473, UI replacement at lines 808–823, i18n strings, imports)
+- Edited: `src/components/SailingGame.tsx` (HUD JSX restructure ~lines 755–831; `drawWindField` constants ~1332–1399).
