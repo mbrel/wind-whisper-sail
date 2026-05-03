@@ -16,6 +16,10 @@ const STRINGS = {
     speed: "Speed",
     windStrength: "Wind strength",
     windDirection: "Wind direction",
+    windFrom: "Wind from",
+    cardinals: ["N", "NE", "E", "SE", "S", "SW", "W", "NW"] as [
+      string, string, string, string, string, string, string, string,
+    ],
     headUp: "Head up",
     bearAway: "Bear away",
     sheetIn: "Sheet in",
