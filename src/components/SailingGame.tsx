@@ -112,6 +112,12 @@ interface GameState {
   capsized: boolean;
   capsizeTimer: number;    // seconds remaining until auto-recovery
   capsizeAnim: number;     // 0..1; visual tip-over progress (fast up, slow down)
+  // Tacking: timer counts down while a tack is in progress; tackDir records
+  // the rotation sign so we can detect oscillation; prevAWind tracks last
+  // frame's angle-to-wind for "approaching head-to-wind" detection.
+  tackTimer: number;
+  tackDir: -1 | 0 | 1;
+  prevAWind: number;
   debug: boolean;          // toggled with D — overlay only, no gameplay effect
 }
 
