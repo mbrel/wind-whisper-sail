@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Slider } from "@/components/ui/slider";
+import { WindCompass } from "./WindCompass";
 
 // ===== i18n: Spanish for es-* browsers, English otherwise. =====
 function detectLang(): "es" | "en" {
