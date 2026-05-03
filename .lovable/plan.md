@@ -1,59 +1,41 @@
-## Two bugs, two fixes
+## Sharpen the critical-heel visual band
 
-### Bug 1 — "Sails move automatically when I steer"
+Goal: make the danger band between `HEEL_CRITICAL` (0.7) and `HEEL_CAPSIZE` (0.95) feel obviously dangerous, while keeping capsize a separate sudden state. No physics/threshold changes.
 
-**Root cause** (`src/components/SailingGame.tsx` line 1496–1498, inside `drawBoat`):
-```ts
-const relRad = ((s.windDir - s.heading) * Math.PI) / 180;
-const localWindY = Math.sin(relRad);
-const side = localWindY >= 0 ? 1 : -1;
-```
-`s.sailAngle` is never auto-mutated (the previous fix held). But the renderer chooses which side of the hull to draw the boom on based on heading vs wind. So when the player turns through the wind, `side` flips and the boom visually swings across the hull — looks exactly like the sail is moving on its own. The cause-and-effect lesson is broken.
+All edits live in `src/components/SailingGame.tsx` `drawBoat` (around lines 1435–1457) and the existing splash spawn block (around 1547).
 
-**Fix** — render the sail on a fixed boat-local side at exactly `sailAngle`:
-- Replace the three lines above with `const side = 1;` (constant local-+y side).
-- The boom angle vs hull is now purely a function of `s.sailAngle`. Heading rotates the boat (and the attached sail) but never changes the boom-vs-hull angle.
+### 1. Tilt curve — split sub-critical vs critical
 
-Trade-off: on the "wrong" tack the sail is rendered on the windward side instead of leeward. That's fine for a trainer focused on trim feedback — and it's the only way to honor the "sail only moves when I trim" rule the user asked for. Speed/heel feedback already tells them when they're on the wrong side.
+Today: heel rotation is a single linear ramp capped at 55°. Critical and sub-critical look the same.
 
-### Bug 2 — "Boat never capsizes"
+New:
+- **Sub-critical band** (`heel` 0..`HEEL_CRITICAL`) → linear up to 38°.
+- **Critical band** (`heel` `HEEL_CRITICAL`..`HEEL_CAPSIZE`) → adds an accelerating curve (`crit^1.4`) of up to +22° → ~60° at capsize threshold.
+- **Capsize** unchanged — separate `capsizeAnim` rotates to 95° via its own fast-tip curve.
 
-**Root cause** (`src/lib/sailing/physics.ts` line 53):
-```ts
-let h = (overTrim / 35) * windExcess * 1.4 * loadFactor;
-```
-Plug in worst realistic inputs — wind 1.4 (max slider), sailAngle 0, heading close-hauled (a≈130°): `overTrim ≈ 65`, `windExcess = 0.7`, `loadFactor ≈ 0.83`. Result: `h ≈ 1.86 * 0.7 * 1.4 * 0.83 ≈ 1.51` clamped → hits 1.3. Wait — that's above `HEEL_CAPSIZE` (0.95). But the existing test (`heel.test.ts` scenario 2) explicitly uses `forceHeelTarget: 1.1` because the *natural* close-hauled angles users actually steer to (a≈130°, not pinned at 130) and the smoothed `s.heel` settle below capsize. Plus `loadFactor` is low at the typical headings the player drifts through, and over-trim drops fast as the player even partially eases.
+This creates a perceptual "shelf" — crossing into critical visibly leans the boat further than normal sailing ever does, but capsize is still a clean visual jump from ~60° to ~95°.
 
-**Verified empirically**: scenario 2's first assertion checks `target > 0.5` and notes "should approach but not blow past the critical line" — capsize was deliberately reserved for the test seam. So in real play, capsize is essentially unreachable.
+### 2. `crit` urgency factor drives multiple cues
 
-**Fix** — strengthen the heel formula so sustained worst-case real inputs cross `HEEL_CAPSIZE` within ~1–2s, while leaving good trim totally safe:
-- Change line 53 to: `let h = (overTrim / 25) * windExcess * 2.6 * loadFactor;`
-  - Net multiplier for the over-trim term goes from `(1/35)*1.4 = 0.040` to `(1/25)*2.6 = 0.104` (~2.6×).
-  - At light wind (`windStrength` near 0.7) `windExcess ≈ 0` keeps stable conditions stable.
-  - At wind 1.0 with optimal trim, `overTrim ≈ 0` keeps baseline near zero.
-- Thresholds (`HEEL_CRITICAL`, `HEEL_CAPSIZE`, `CAPSIZE_HOLD`), the smoothing rates, the capsize state machine, and `computeSpeed` all stay untouched.
+`crit = clamp01((heel - HEEL_CRITICAL) / (HEEL_CAPSIZE - HEEL_CRITICAL))` — 0 at the critical line, 1 right before capsize.
 
-### Test impact
+Cues, all scaled by `crit` (or `crit²` so they stay subtle until you're really close):
+- **Shudder**: tiny high-frequency rotation jitter, `crit²` weighted. Invisible at 0.7 heel, alarming at 0.9.
+- **Hull tint**: lerp cream → warning amber (oklch hue 80→50, chroma 0.01→0.14). Hull stroke also shifts to deep red at `crit > 0.5`.
+- **Rail sag**: translate down up to ~3.5px so the rail visibly dips toward the water.
+- **Splashes**: spawn rate `dt * (6 + crit * 32)` instead of `dt * 6` — wall of spray as you approach capsize.
+- **Sail stress**: in the existing sail block, when `crit > 0` reduce `belly` (sail flattens under load) and add a tiny high-frequency `stressShimmer` to the sail shape.
 
-Re-run `bunx vitest run`. Expected:
-- **Scenario 1 (baseline, wind 1.0, optimal trim)** — still passes; baseline stays well under critical because `overTrim ≈ 0`.
-- **Scenario 2 (close-hauled wind 1.4 sail 0)** — `target` now well above 0.5 (probably above 0.95) — the existing assertion `> 0.5` and `> baseline*3` both still hold.
-- **Scenario 2b (capsize via `forceHeelTarget: 1.1`)** — unchanged, uses test seam.
-- **Scenario 3 (recovery)** — keep an eye on this; it runs 1.5s of capsize-inducing inputs then eases. With the stronger formula, 1.5s might now actually cross `HEEL_CAPSIZE` and start the criticalTimer (which is 1.2s). If the test fails, shorten the pre-switch window from 1.5s to 1.0s — the test's intent is "ease before capsize fires", not "ease at exactly 1.5s".
-- **Scenario 4 (gust, 2s window with wind ramp)** — only checks "no capsize within first `CAPSIZE_HOLD` (1.2s) seconds" — still fine since heel needs time to climb past 0.95 plus the 1.2s timer.
-- **Scenario 5 (hovering near critical)** — uses heading 200, sail 25, wind 1.15. Need to verify this no longer drifts above `HEEL_CAPSIZE`. If it does, retune the test inputs (wind 1.05) — the assertion intent is "near critical, not above", which is a calibration knob.
-- **Scenarios 6–8** — unaffected (delayed recovery uses the seam; smooth transitions and anti-exploit only check continuity/finiteness).
+### 3. Capsize stays distinct
 
-Recalibrate any test that genuinely measures "near-but-not-over" by lowering its wind input until the trace stays in the expected band. Do not weaken the physics fix to fit the tests.
+Untouched: `capsizeAnim` state machine, fast tip-over (0.35s), slow recovery (1.2s), 95° rotation, slack sail, drift. Because capsize is driven by a *separate* term added to the rotation (not a continuation of `heel`), the transition still snaps from ~60° to ~95° rather than smoothly continuing the critical-band curve.
 
-## Files
+### Validation
 
-- `src/components/SailingGame.tsx` — fix sail render side (lines 1491–1498).
-- `src/lib/sailing/physics.ts` — bump heel coefficient (line 53).
-- `src/lib/sailing/__tests__/heel.test.ts` — only if scenarios 3 or 5 fail after the bump; adjust their inputs (not their assertions) so they still describe their intent.
+- `bunx vitest run` (no physics changed, all 9 should still pass).
+- Manual: ramp wind to 100% sheeted-in close-hauled — boat should visibly enter a "stressed" state ~1s before capsize (amber tint, sag, shaking, more spray), then snap onto its side when capsize fires.
+- Manual: ease sail before capsize — visual stress should retreat smoothly back to normal.
 
-## Validation
+### Files
 
-- Manual: with wind 100% and sails fully sheeted in (sailAngle 0), heading close-hauled, expect heel to climb past `HEEL_CRITICAL` within ~1s, past `HEEL_CAPSIZE` within ~2s, and the boat to flop on its side ~1.2s later. Press D to watch the heel bar in the debug overlay.
-- Manual: turn the boat through 360° without touching trim — confirm the boom stays at the same angle relative to the hull throughout. The sail does not swing across.
-- `bunx vitest run` — all scenarios green.
+- `src/components/SailingGame.tsx` — `drawBoat` rotation/hull section (~1435–1457), splash spawn rate (~1547), sail belly/wobble (~1514–1520).

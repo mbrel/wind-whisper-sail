@@ -543,8 +543,14 @@ export function SailingGame() {
         if (s.capsized) target = 0;
         s.speed += (target - s.speed) * Math.min(1, dt * 5);
 
-        // Splashes: spawn occasionally while heeled past critical.
-        if (!s.capsized && s.heel > HEEL_CRITICAL && Math.random() < dt * 6) {
+        // Splashes: spawn rate ramps hard inside the critical band so the
+        // boat looks like it's plowing rail-down as capsize approaches.
+        const critUrgency = Math.max(
+          0,
+          Math.min(1, (s.heel - HEEL_CRITICAL) / (HEEL_CAPSIZE - HEEL_CRITICAL)),
+        );
+        const splashRate = s.heel > HEEL_CRITICAL ? 6 + critUrgency * 32 : 0;
+        if (!s.capsized && splashRate > 0 && Math.random() < dt * splashRate) {
           const railRad = (s.heading * Math.PI) / 180 + s.heelSide * Math.PI / 2;
           s.splashes.push({
             x: s.boat.x + Math.cos(railRad) * 14,
@@ -1433,26 +1439,49 @@ function drawBoat(ctx: CanvasRenderingContext2D, s: GameState) {
   //   driven by `capsizeAnim` which has its own fast-tip / slow-right curve.
   //   A subtle bob keeps the fallen boat from looking frozen.
   const now = performance.now();
-  const HEEL_MAX_RAD = (55 * Math.PI) / 180;
+  const HEEL_MAX_RAD = (38 * Math.PI) / 180;     // top of normal/sub-critical band
+  const CRIT_EXTRA_RAD = (22 * Math.PI) / 180;   // extra tilt earned in critical band → 60° at HEEL_CAPSIZE
   const CAP_MAX_RAD = (95 * Math.PI) / 180;
-  const heelRad = s.heelSide * Math.min(1, s.heel) * HEEL_MAX_RAD;
+  // Urgency in the critical band (HEEL_CRITICAL..HEEL_CAPSIZE) → 0..1.
+  const crit = Math.max(
+    0,
+    Math.min(1, (s.heel - HEEL_CRITICAL) / (HEEL_CAPSIZE - HEEL_CRITICAL)),
+  );
+  // Sub-critical contribution: linear up to HEEL_CRITICAL.
+  const subHeel = Math.min(s.heel, HEEL_CRITICAL) / HEEL_CRITICAL; // 0..1
+  // Critical contribution: accelerating curve, only active in the danger band.
+  const heelRad = s.heelSide * (subHeel * HEEL_MAX_RAD + Math.pow(crit, 1.4) * CRIT_EXTRA_RAD);
   const capRad = s.heelSide * s.capsizeAnim * CAP_MAX_RAD;
   const bobRad = s.capsizeAnim * Math.sin(now / 420) * 0.05;
-  // Fade heel out as capsize takes over so we don't double-count rotation.
-  ctx.rotate(heelRad * (1 - s.capsizeAnim) + capRad + bobRad);
-  // Slight sag downward as the boat tips, for weight feel.
-  if (s.capsizeAnim > 0) ctx.translate(0, s.capsizeAnim * 2);
+  // Pre-capsize shudder: high-frequency jitter, crit² weighted so it stays
+  // invisible at moderate heel and feels alarming near capsize.
+  const shudder = !s.capsized
+    ? Math.sin(now / 35) * 0.025 * crit * crit + Math.sin(now / 17) * 0.015 * crit * crit
+    : 0;
+  ctx.rotate(heelRad * (1 - s.capsizeAnim) + capRad + bobRad + shudder);
+  // Sag: critical heel dips the rail toward water; capsize adds weight-feel sag.
+  const critSag = crit * 3.5;
+  if (s.capsizeAnim > 0 || crit > 0) ctx.translate(0, s.capsizeAnim * 2 + critSag);
 
-  // Hull
+  // Hull — tint shifts amber as we enter the critical band, then to capsized blue.
   ctx.beginPath();
   ctx.moveTo(28, 0);
   ctx.bezierCurveTo(22, -11, 0, -13, -18, -11);
   ctx.quadraticCurveTo(-26, 0, -18, 11);
   ctx.bezierCurveTo(0, 13, 22, 11, 28, 0);
   ctx.closePath();
-  ctx.fillStyle = s.capsizeAnim > 0.5 ? "oklch(0.78 0.02 240 / 0.85)" : "oklch(0.97 0.01 80)";
+  if (s.capsizeAnim > 0.5) {
+    ctx.fillStyle = "oklch(0.78 0.02 240 / 0.85)";
+  } else if (crit > 0) {
+    const L = 0.97 - crit * 0.08;
+    const C = 0.01 + crit * 0.13;
+    const H = 80 - crit * 30; // cream → amber
+    ctx.fillStyle = `oklch(${L.toFixed(3)} ${C.toFixed(3)} ${H.toFixed(1)})`;
+  } else {
+    ctx.fillStyle = "oklch(0.97 0.01 80)";
+  }
   ctx.fill();
-  ctx.strokeStyle = "oklch(0.35 0.05 240)";
+  ctx.strokeStyle = crit > 0.5 ? "oklch(0.45 0.15 30)" : "oklch(0.35 0.05 240)";
   ctx.lineWidth = 2.5;
   ctx.stroke();
 
@@ -1501,7 +1530,10 @@ function drawBoat(ctx: CanvasRenderingContext2D, s: GameState) {
   // Slack while capsized: sail loses tension, flaps slowly, belly collapses.
   const slack = Math.max(0, Math.min(1, (s.capsizeAnim - 0.3) / 0.7));
   const slackWobble = slack > 0 ? Math.sin(performance.now() / 180) * 0.4 * slack : 0;
-  const sa = (s.sailAngle * Math.PI) / 180 + luffWobble + slackWobble;
+  // Stress shimmer: in the critical band the sail is over-loaded — add a
+  // tiny high-frequency tremor so it visibly vibrates under tension.
+  const stressShimmer = crit > 0 ? Math.sin(now / 22) * 0.02 * crit : 0;
+  const sa = (s.sailAngle * Math.PI) / 180 + luffWobble + slackWobble + stressShimmer;
 
   // Boom: pivots from mast at (0,0) going aft (-x) and swinging out toward
   // the leeward side (local ±y). At sa=0 it's straight aft along the hull;
@@ -1511,9 +1543,11 @@ function drawBoat(ctx: CanvasRenderingContext2D, s: GameState) {
 
   // Belly: perpendicular to the boom, pushed further toward leeward (downwind).
   // Larger when sail is eased — looks like fabric inflated by wind.
+  // Critical heel = sail is overloaded → belly flattens (tight, stressed).
   let belly = (4 + Math.sin(sa) * 10) * 1.2;
   if (luffing) belly *= 0.25;
   if (slack > 0) belly *= 1 - slack * 0.9;
+  if (crit > 0) belly *= 1 - crit * 0.55;
   const perpX = Math.sin(sa) * side;
   const perpY = Math.cos(sa) * side;
   const ctrlX = clewX / 2 + perpX * belly;
