@@ -480,10 +480,42 @@ export function SailingGame() {
         // so a stuck boat naturally falls off and recovers. Player input still
         // applies on top, so deliberate orzar is not blocked entirely.
         const aWind = angleToWind(s.heading, s.windDir);
-        if (!s.capsized && aWind > NOGO_THRESHOLD) {
+
+        // Tack detection: starting a continuous fast turn through the wind
+        // opens a short grace window during which no-go penalties are
+        // suspended. The sail trim itself is never auto-adjusted.
+        const steerSign = Math.sign(turnSign * steerInput) as -1 | 0 | 1;
+        if (
+          s.tackTimer <= 0 &&
+          !s.capsized &&
+          s.speed > TACK_MIN_SPEED &&
+          aWind > NOGO_THRESHOLD - 15 &&
+          aWind > s.prevAWind &&
+          Math.abs(steerInput) > 0.1
+        ) {
+          s.tackTimer = TACK_WINDOW;
+          s.tackDir = steerSign;
+        }
+
+        if (s.tackTimer > 0) {
+          s.tackTimer -= dt;
+          // Cancel the tack if the player reverses steering (oscillation)
+          // or if the boat bleeds below the fail floor mid-turn.
+          const reversed =
+            steerSign !== 0 && s.tackDir !== 0 && steerSign === -s.tackDir;
+          if (reversed || s.speed < TACK_FAIL_SPEED) {
+            s.tackTimer = 0;
+            s.tackDir = 0;
+          } else if (aWind < NOGO_THRESHOLD - 5) {
+            // Boat is clearly through onto the new tack — end early.
+            s.tackTimer = 0;
+            s.tackDir = 0;
+          }
+        } else if (!s.capsized && aWind > NOGO_THRESHOLD) {
           const depth = Math.min(1, (aWind - NOGO_THRESHOLD) / 40);
           s.heading -= turnSign * NOGO_BEAR_RATE * dt * depth;
         }
+        s.prevAWind = aWind;
 
         // Heel update — leeward side derived from wind side relative to bow.
         const relRadH = ((s.windDir - s.heading) * Math.PI) / 180;
