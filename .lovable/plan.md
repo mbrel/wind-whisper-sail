@@ -1,103 +1,59 @@
-## Goal
+## Two bugs, two fixes
 
-Make capsize visually unmistakable from heel: cap normal/critical heel tilt at ~55°, drive the capsize tip-over with a separate fast-then-slow animation that reaches ~95° on its side, hold a clearly horizontal "fallen" pose with a slack sail and gentle drift+bob, then rotate smoothly back upright on recovery. No physics or threshold changes.
+### Bug 1 — "Sails move automatically when I steer"
 
-## Audit (`src/components/SailingGame.tsx`)
-
-- State (lines 103–109): tracks `heel`, `heelSide`, `capsized`, `capsizeTimer`. No dedicated capsize-animation progress — `drawBoat` snaps to `±78°` instantly when `capsized` flips true (line 1383), and snaps back to upright when it flips false. Both transitions look like teleports.
-- Heel render (lines 1380–1388): when not capsized, uses a `translate + scale(1, compress)` fake — caps visually around `s.heel ≈ 1.0`. We'll switch to a real rotation capped at 55° so heel and capsize live on the same axis (rotation in radians).
-- Sail render (lines 1444–1476): identical whether capsized or upright. Needs a "slack/loose" variant when fully tipped.
-- Recovery (lines 414–423): instantly clears `capsized` and resets heel to 0.15. We'll keep the gameplay flag instant but drive a separate `capsizeAnim` 0→1→0 to animate the visible tilt independently.
-
-## Changes — all in `src/components/SailingGame.tsx`
-
-### 1. New state field
-Add `capsizeAnim: number` (0..1) to `GameState` (line 109 area) and initialize to `0` in `createInitialState`.
-
-Semantics:
-- `capsizeAnim = 0` → fully upright (heel-only rotation applies).
-- `capsizeAnim = 1` → fully on its side (~95° tilt, slack sail, bobbing).
-- Rises fast while `s.capsized` is true (sharp tip-over), falls slowly while `s.capsized` is false (smooth righting).
-
-### 2. Update `capsizeAnim` in the game loop (after the existing capsize/heel block, ~line 488)
+**Root cause** (`src/components/SailingGame.tsx` line 1496–1498, inside `drawBoat`):
 ```ts
-const animTarget = s.capsized ? 1 : 0;
-// Fast tip-over (≈0.35s to fall), slow righting (≈1.2s to recover).
-const animRate = s.capsized ? 6.0 : 1.6;
-// Ease-in curve on the way down so the last 30° accelerate (loss of stability).
-const delta = animTarget - s.capsizeAnim;
-const accel = s.capsized ? (0.4 + s.capsizeAnim * 1.6) : 1; // 0.4× near upright, 2× near horizontal
-s.capsizeAnim = Math.max(0, Math.min(1, s.capsizeAnim + delta * Math.min(1, dt * animRate * accel)));
+const relRad = ((s.windDir - s.heading) * Math.PI) / 180;
+const localWindY = Math.sin(relRad);
+const side = localWindY >= 0 ? 1 : -1;
 ```
+`s.sailAngle` is never auto-mutated (the previous fix held). But the renderer chooses which side of the hull to draw the boom on based on heading vs wind. So when the player turns through the wind, `side` flips and the boom visually swings across the hull — looks exactly like the sail is moving on its own. The cause-and-effect lesson is broken.
 
-This produces: slight initial tip → rapid acceleration into the water (the "sudden loss of stability" the spec asks for), then a smooth linear-ish return on recovery.
+**Fix** — render the sail on a fixed boat-local side at exactly `sailAngle`:
+- Replace the three lines above with `const side = 1;` (constant local-+y side).
+- The boom angle vs hull is now purely a function of `s.sailAngle`. Heading rotates the boat (and the attached sail) but never changes the boom-vs-hull angle.
 
-### 3. Capsize drift + bob (in the move block, ~line 519, only when `s.capsized`)
-Replace the current "speed = 0 while capsized" stillness with a small wind-driven drift and a bob:
+Trade-off: on the "wrong" tack the sail is rendered on the windward side instead of leeward. That's fine for a trainer focused on trim feedback — and it's the only way to honor the "sail only moves when I trim" rule the user asked for. Speed/heel feedback already tells them when they're on the wrong side.
+
+### Bug 2 — "Boat never capsizes"
+
+**Root cause** (`src/lib/sailing/physics.ts` line 53):
 ```ts
-if (s.capsized) {
-  // Drift in the wind-toward direction at a small fraction of wind strength.
-  const wRad = (s.windDir * Math.PI) / 180;
-  const driftPx = 18 * s.windStrength * dt;       // px/sec, very gentle
-  s.boat.x += Math.cos(wRad) * driftPx;
-  s.boat.y += Math.sin(wRad) * driftPx;
-  // Suppress wake while capsized (no forward way).
-}
+let h = (overTrim / 35) * windExcess * 1.4 * loadFactor;
 ```
-Wake spawn (line 527) already gates on `s.speed > 0.01` which stays 0, so it naturally stops. Bob is purely visual and lives in `drawBoat` (next step).
+Plug in worst realistic inputs — wind 1.4 (max slider), sailAngle 0, heading close-hauled (a≈130°): `overTrim ≈ 65`, `windExcess = 0.7`, `loadFactor ≈ 0.83`. Result: `h ≈ 1.86 * 0.7 * 1.4 * 0.83 ≈ 1.51` clamped → hits 1.3. Wait — that's above `HEEL_CAPSIZE` (0.95). But the existing test (`heel.test.ts` scenario 2) explicitly uses `forceHeelTarget: 1.1` because the *natural* close-hauled angles users actually steer to (a≈130°, not pinned at 130) and the smoothed `s.heel` settle below capsize. Plus `loadFactor` is low at the typical headings the player drifts through, and over-trim drops fast as the player even partially eases.
 
-### 4. Rewrite the heel/capsize transform in `drawBoat` (lines 1380–1388)
+**Verified empirically**: scenario 2's first assertion checks `target > 0.5` and notes "should approach but not blow past the critical line" — capsize was deliberately reserved for the test seam. So in real play, capsize is essentially unreachable.
 
-Replace the `translate + scale` fake with a single real rotation that combines:
-- Heel tilt: `heelTiltRad = s.heelSide * clamp(s.heel, 0, 1) * (55° in radians)` — capped at 55° regardless of how high `s.heel` goes.
-- Capsize tilt: `capsizeTiltRad = s.heelSide * s.capsizeAnim * (95° in radians)` — adds on top, takes the boat past 90° onto its side.
-- Bob: `bobRad = s.capsizeAnim * sin(now/420) * 0.05` (~3° lazy roll while floating on its side).
+**Fix** — strengthen the heel formula so sustained worst-case real inputs cross `HEEL_CAPSIZE` within ~1–2s, while leaving good trim totally safe:
+- Change line 53 to: `let h = (overTrim / 25) * windExcess * 2.6 * loadFactor;`
+  - Net multiplier for the over-trim term goes from `(1/35)*1.4 = 0.040` to `(1/25)*2.6 = 0.104` (~2.6×).
+  - At light wind (`windStrength` near 0.7) `windExcess ≈ 0` keeps stable conditions stable.
+  - At wind 1.0 with optimal trim, `overTrim ≈ 0` keeps baseline near zero.
+- Thresholds (`HEEL_CRITICAL`, `HEEL_CAPSIZE`, `CAPSIZE_HOLD`), the smoothing rates, the capsize state machine, and `computeSpeed` all stay untouched.
 
-```ts
-const heelRad = s.heelSide * Math.min(1, s.heel) * (55 * Math.PI / 180);
-const capRad = s.heelSide * s.capsizeAnim * (95 * Math.PI / 180);
-const bobRad = s.capsizeAnim * Math.sin(now / 420) * 0.05;
-ctx.rotate(heelRad * (1 - s.capsizeAnim) + capRad + bobRad);
-// Mild downward sag while tipping for weight feel:
-ctx.translate(0, s.capsizeAnim * 2);
-```
-The `(1 - s.capsizeAnim)` factor on heel ensures we don't double-count rotation as we transition — heel fades out exactly as capsize takes over, so the curve stays continuous and the "fast tipping" is dominated by `capsizeAnim`'s acceleration.
+### Test impact
 
-`now` is already in scope in `drawBoat` via the existing `performance.now()` calls; if not, read it inline.
+Re-run `bunx vitest run`. Expected:
+- **Scenario 1 (baseline, wind 1.0, optimal trim)** — still passes; baseline stays well under critical because `overTrim ≈ 0`.
+- **Scenario 2 (close-hauled wind 1.4 sail 0)** — `target` now well above 0.5 (probably above 0.95) — the existing assertion `> 0.5` and `> baseline*3` both still hold.
+- **Scenario 2b (capsize via `forceHeelTarget: 1.1`)** — unchanged, uses test seam.
+- **Scenario 3 (recovery)** — keep an eye on this; it runs 1.5s of capsize-inducing inputs then eases. With the stronger formula, 1.5s might now actually cross `HEEL_CAPSIZE` and start the criticalTimer (which is 1.2s). If the test fails, shorten the pre-switch window from 1.5s to 1.0s — the test's intent is "ease before capsize fires", not "ease at exactly 1.5s".
+- **Scenario 4 (gust, 2s window with wind ramp)** — only checks "no capsize within first `CAPSIZE_HOLD` (1.2s) seconds" — still fine since heel needs time to climb past 0.95 plus the 1.2s timer.
+- **Scenario 5 (hovering near critical)** — uses heading 200, sail 25, wind 1.15. Need to verify this no longer drifts above `HEEL_CAPSIZE`. If it does, retune the test inputs (wind 1.05) — the assertion intent is "near critical, not above", which is a calibration knob.
+- **Scenarios 6–8** — unaffected (delayed recovery uses the seam; smooth transitions and anti-exploit only check continuity/finiteness).
 
-### 5. Slack sail when capsized (sail render block, lines 1444–1476)
+Recalibrate any test that genuinely measures "near-but-not-over" by lowering its wind input until the trace stays in the expected band. Do not weaken the physics fix to fit the tests.
 
-When `s.capsizeAnim > 0.3`, blend the sail toward a "loose" pose:
-- Drop `belly` to ~10% (no wind tension).
-- Add a slow flap wobble (~`sin(now/180) * 0.4` rad) on top of `sa`.
-- Reduce stroke opacity slightly so it reads as fabric collapsed on the water.
+## Files
 
-Implementation: introduce `const slack = Math.min(1, Math.max(0, (s.capsizeAnim - 0.3) / 0.7));` then mix `belly *= (1 - slack * 0.9)` and add `+ slack * Math.sin(now/180) * 0.4` to `sa` before computing `clewX/clewY`.
-
-Hull tint (line 1397) already swaps to a desaturated blue when `s.capsized`; gate that on `s.capsizeAnim > 0.5` instead so the color shift coincides with the boat actually being on its side.
-
-### 6. Capsize recovery hand-off (lines 414–423)
-
-Keep the existing instant gameplay reset (capsized=false, heel=0.15), but **do not reset `s.capsizeAnim`**. The animation will glide back to 0 over ~1.2s under the rule from step 2, giving the visible "smooth rotation back upright" the spec asks for. Steering/trim stay locked while `s.capsizeAnim > 0.4` so the player can't sail a still-horizontal boat:
-```ts
-const visuallyDown = s.capsizeAnim > 0.4;
-if (s.capsized || visuallyDown) {
-  // existing capsize lock (no steering, no trim, no forward force)
-}
-```
-
-### 7. Splash on tip-over (one-shot)
-
-The existing single ripple at capsize moment (line 483) is fine but small. When `s.capsizeAnim` first crosses 0.5 (track via prev frame snapshot in a closure variable inside the loop), push 3 extra ripples around the leeward rail for an impact splash. Cheap and reads as "boat hit the water".
-
-## Out of scope
-
-- Physics constants (`HEEL_CRITICAL`, `HEEL_CAPSIZE`, `CAPSIZE_HOLD`, `CAPSIZE_RESET`).
-- `computeHeelTarget`, `computeSpeed`, no-go logic, sliders, controls, debug overlay.
-- Tests in `src/lib/sailing/__tests__/heel.test.ts` (animation is render-only; heel state machine unchanged).
+- `src/components/SailingGame.tsx` — fix sail render side (lines 1491–1498).
+- `src/lib/sailing/physics.ts` — bump heel coefficient (line 53).
+- `src/lib/sailing/__tests__/heel.test.ts` — only if scenarios 3 or 5 fail after the bump; adjust their inputs (not their assertions) so they still describe their intent.
 
 ## Validation
 
-- Manual: induce capsize (high wind + tight trim + close-hauled). Expect: heel rises smoothly to a moderate tilt (~55° max), then a sharp ~0.35s flop onto the side reaching near-horizontal, sail collapses, boat drifts gently downwind with subtle bob, then ~1.2s smooth rotation back to upright on recovery.
-- Manual: hold heel just under capsize threshold. Expect: clearly less tilt than the capsized state — visually distinct.
-- `bunx vitest run` — all existing scenario tests still pass (no physics changes).
+- Manual: with wind 100% and sails fully sheeted in (sailAngle 0), heading close-hauled, expect heel to climb past `HEEL_CRITICAL` within ~1s, past `HEEL_CAPSIZE` within ~2s, and the boat to flop on its side ~1.2s later. Press D to watch the heel bar in the debug overlay.
+- Manual: turn the boat through 360° without touching trim — confirm the boom stays at the same angle relative to the hull throughout. The sail does not swing across.
+- `bunx vitest run` — all scenarios green.

@@ -50,7 +50,7 @@ export function computeHeelTarget(
   );
   const windExcess = Math.max(0, windStrength - 0.7);
 
-  let h = (overTrim / 35) * windExcess * 1.4 * loadFactor;
+  let h = (overTrim / 25) * windExcess * 2.6 * loadFactor;
   if (a > 110 && windStrength > 1.1) {
     h += ((a - 110) / 40) * (windStrength - 1.1) * 0.6;
   }
