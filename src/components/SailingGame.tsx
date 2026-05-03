@@ -777,7 +777,7 @@ export function SailingGame() {
 
   return (
     <div
-      className="relative h-screen w-screen overflow-hidden bg-[oklch(0.92_0.04_220)]"
+      className="relative h-[100dvh] w-screen overflow-hidden bg-[oklch(0.92_0.04_220)]"
       onClick={() => canvasRef.current?.focus()}
     >
       <canvas ref={canvasRef} className="absolute inset-0" />
