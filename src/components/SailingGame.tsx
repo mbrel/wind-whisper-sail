@@ -434,80 +434,83 @@ export function SailingGame() {
     >
       <canvas ref={canvasRef} className="absolute inset-0" />
 
-      {/* Speed HUD — top-left. Number + thin colored bar. */}
+      {/* Top HUD container. Mobile: stacked full-width. Desktop: Speed left, Wind centered (absolute). */}
       {!finished && (
-        <div className="pointer-events-none absolute left-3 top-3 select-none rounded-xl bg-background/70 px-3 py-2 shadow-sm backdrop-blur-md">
-          <div className="text-[10px] font-medium uppercase tracking-wider text-foreground/55">
-            Speed
-          </div>
-          <div className="mt-0.5 flex items-baseline gap-1">
-            <span
-              className="font-mono text-2xl font-semibold tabular-nums"
-              style={{
-                color:
-                  speedPct < 30
-                    ? "oklch(0.55 0.18 25)"
-                    : speedPct < 70
-                      ? "oklch(0.7 0.15 75)"
-                      : "oklch(0.55 0.15 150)",
-              }}
-            >
-              {speedPct}
-            </span>
-            <span className="text-xs text-foreground/55">%</span>
-          </div>
-          <div className="mt-1.5 h-1 w-32 overflow-hidden rounded-full bg-foreground/10">
-            <div
-              className="h-full rounded-full transition-[width] duration-150"
-              style={{
-                width: `${speedPct}%`,
-                backgroundColor:
-                  speedPct < 30
-                    ? "oklch(0.55 0.18 25)"
-                    : speedPct < 70
-                      ? "oklch(0.7 0.15 75)"
-                      : "oklch(0.55 0.15 150)",
-              }}
-            />
-          </div>
-        </div>
-      )}
-
-      {/* Wind controls — top-center. UI only for now (not wired into physics). */}
-      {!finished && (
-        <div className="absolute left-1/2 top-3 -translate-x-1/2 select-none rounded-xl bg-background/70 px-4 py-2.5 shadow-sm backdrop-blur-md">
-          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-5">
-            <div className="flex items-center gap-3">
-              <span className="text-[10px] font-medium uppercase tracking-wider text-foreground/55">
-                Wind intensity
-              </span>
-              <Slider
-                value={[windIntensity]}
-                onValueChange={(v) => setWindIntensity(v[0])}
-                min={0}
-                max={100}
-                step={1}
-                className="w-32"
-              />
-              <span className="w-7 text-right font-mono text-xs tabular-nums text-foreground/80">
-                {windIntensity}
-              </span>
+        <div className="absolute inset-x-0 top-0 flex flex-col gap-2 p-3 sm:block sm:p-0">
+          {/* Speed HUD */}
+          <div className="pointer-events-none select-none rounded-xl bg-background/70 px-3 py-2 shadow-sm backdrop-blur-md sm:absolute sm:left-3 sm:top-3">
+            <div className="flex items-center gap-3 sm:block">
+              <div className="text-[10px] font-medium uppercase tracking-wider text-foreground/55">
+                Speed
+              </div>
+              <div className="flex items-baseline gap-1 sm:mt-0.5">
+                <span
+                  className="font-mono text-2xl font-semibold tabular-nums"
+                  style={{
+                    color:
+                      speedPct < 30
+                        ? "oklch(0.55 0.18 25)"
+                        : speedPct < 70
+                          ? "oklch(0.7 0.15 75)"
+                          : "oklch(0.55 0.15 150)",
+                  }}
+                >
+                  {speedPct}
+                </span>
+                <span className="text-xs text-foreground/55">%</span>
+              </div>
+              <div className="h-1 flex-1 overflow-hidden rounded-full bg-foreground/10 sm:mt-1.5 sm:w-32 sm:flex-none">
+                <div
+                  className="h-full rounded-full transition-[width] duration-150"
+                  style={{
+                    width: `${speedPct}%`,
+                    backgroundColor:
+                      speedPct < 30
+                        ? "oklch(0.55 0.18 25)"
+                        : speedPct < 70
+                          ? "oklch(0.7 0.15 75)"
+                          : "oklch(0.55 0.15 150)",
+                  }}
+                />
+              </div>
             </div>
-            <div className="flex items-center gap-3">
-              <span className="text-[10px] font-medium uppercase tracking-wider text-foreground/55">
-                Wind direction
-              </span>
-              <Slider
-                value={[windDirection]}
-                onValueChange={(v) => setWindDirection(v[0])}
-                min={0}
-                max={359}
-                step={1}
-                className="w-32"
-              />
-              <span className="w-9 text-right font-mono text-xs tabular-nums text-foreground/80">
-                {windDirection}°
-              </span>
+          </div>
+
+          {/* Wind controls */}
+          <div className="select-none rounded-xl bg-background/70 px-4 py-2.5 shadow-sm backdrop-blur-md sm:absolute sm:left-1/2 sm:top-3 sm:-translate-x-1/2">
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-5">
+              <div className="flex items-center gap-3">
+                <span className="w-20 shrink-0 text-[10px] font-medium uppercase tracking-wider text-foreground/55 sm:w-auto">
+                  Wind int.
+                </span>
+                <Slider
+                  value={[windIntensity]}
+                  onValueChange={(v) => setWindIntensity(v[0])}
+                  min={0}
+                  max={100}
+                  step={1}
+                  className="flex-1 sm:w-32 sm:flex-none"
+                />
+                <span className="w-7 text-right font-mono text-xs tabular-nums text-foreground/80">
+                  {windIntensity}
+                </span>
+              </div>
+              <div className="flex items-center gap-3">
+                <span className="w-20 shrink-0 text-[10px] font-medium uppercase tracking-wider text-foreground/55 sm:w-auto">
+                  Wind dir.
+                </span>
+                <Slider
+                  value={[windDirection]}
+                  onValueChange={(v) => setWindDirection(v[0])}
+                  min={0}
+                  max={359}
+                  step={1}
+                  className="flex-1 sm:w-32 sm:flex-none"
+                />
+                <span className="w-9 text-right font-mono text-xs tabular-nums text-foreground/80">
+                  {windDirection}°
+                </span>
+              </div>
             </div>
           </div>
         </div>
