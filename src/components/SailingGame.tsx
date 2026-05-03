@@ -86,8 +86,6 @@ const NOGO_BEAR_RATE = 18; // deg/sec; auto bear-away while in no-go
 // Tacking: short grace window where the boat can cross head-to-wind without
 // being penalised, provided it's moving fast and the player keeps turning.
 const TACK_WINDOW = 1.6;     // seconds of no-go grace
-const TACK_MIN_SPEED = 0.2;  // normalized speed required to start a tack
-const TACK_FAIL_SPEED = 0.05; // mid-tack speed floor; below this the tack stalls
 const TRIM_RATE = 60; // deg/sec
 const MAX_SAIL = 85;
 const MAX_SPEED_PXPS = 25;
@@ -192,6 +190,14 @@ function angleToWind(heading: number, windDir: number = 90): number {
   const wx = Math.cos(wRad), wy = Math.sin(wRad);
   const dot = bx * wx + by * wy;
   return (Math.acos(Math.max(-1, Math.min(1, dot))) * 180) / Math.PI;
+}
+
+// Signed shortest angle from boat heading to the wind-FROM direction,
+// in degrees, range (-180, 180]. Sign indicates rotation direction (in
+// heading-degree space) needed to reduce angleToWind.
+function signedHeadingToWind(heading: number, windDir: number = 90): number {
+  const windFrom = (windDir + 180) % 360;
+  return ((windFrom - heading + 540) % 360) - 180;
 }
 
 function computeSpeed(
@@ -416,24 +422,13 @@ export function SailingGame() {
       const h = window.innerHeight;
 
       if (!s.finished) {
-        // Heading controls are WIND-RELATIVE, not screen-relative.
-        //   ArrowUp  (orzar)  → reduce angleToWind (turn toward the wind source)
-        //   ArrowDown(arribar)→ increase angleToWind (turn away from wind)
-        // We pick the rotation direction by the signed angle from the bow to
-        // the wind-FROM direction (windDir + 180°). Cross product sign tells
-        // us which way to spin to close that gap. This stays correct after
-        // tacking and after wind shifts.
-        const hRad = (s.heading * Math.PI) / 180;
-        const fromRad = ((s.windDir + 180) * Math.PI) / 180;
-        const bx = Math.cos(hRad), by = Math.sin(hRad);
-        const fx = Math.cos(fromRad), fy = Math.sin(fromRad);
-        // Cross-product sign: +1 if wind-from is to the boat's left (CCW),
-        //                    -1 if to the right (CW). 0 if exactly aligned.
-        const cross = bx * fy - by * fx;
-        // Canvas uses screen coordinates (y-down), which flips the cross-product
-        // handedness vs. standard math. Sign chosen so ArrowUp always rotates
-        // the bow toward the wind-from vector regardless of orientation.
-        const turnSign = cross >= 0 ? 1 : -1;
+        // Heading controls are WIND-RELATIVE in meaning, but input INTENT is
+        // wind-independent: ArrowUp = orzar (turn toward wind), ArrowDown =
+        // arribar (turn away). The rotation direction in heading-deg space
+        // is derived from the signed angle to the wind-FROM direction.
+        const headingToWind = signedHeadingToWind(s.heading, s.windDir);
+        // Sign the bow must rotate (in heading-deg space) to REDUCE aWind.
+        const towardWindDir = (Math.sign(headingToWind) || 1) as -1 | 1;
 
         // Combine keyboard (digital) and touch axes (analog -1..1).
         const ax = axisRef.current;
@@ -442,6 +437,12 @@ export function SailingGame() {
         if (keysRef.current.has("ArrowDown")) steerInput -= 1;
         steerInput += ax.steer;
         steerInput = Math.max(-1, Math.min(1, steerInput));
+
+        // Pure input intent — wind-independent, never flips at head-to-wind.
+        const steerSign = (Math.sign(steerInput) || 0) as -1 | 0 | 1;
+        // Player is actively turning toward the wind?
+        const isTurningTowardWind =
+          steerSign !== 0 && steerSign === Math.sign(headingToWind);
 
         let trimInput = 0; // +1 amollar (ease), -1 cazar (sheet in)
         if (keysRef.current.has("ArrowRight")) trimInput += 1;
@@ -481,18 +482,19 @@ export function SailingGame() {
 
         // While a tack is committed, lock the rotation direction so ArrowUp
         // keeps spinning the bow the same way as it crosses head-to-wind
-        // (otherwise turnSign flips at the crossover and the boat stalls
-        // pointing into the wind).
-        const effTurnSign =
-          s.tackTimer > 0 && s.tackDir !== 0 ? s.tackDir : turnSign;
-        s.heading += effTurnSign * TURN_RATE * dt * steerInput * ctrlScale;
+        // (rotation direction would otherwise flip at the crossover and
+        // stall the boat pointing into the wind).
+        const baseRotDir = (towardWindDir * steerSign) as -1 | 0 | 1;
+        const rotDir =
+          s.tackTimer > 0 && s.tackDir !== 0 ? s.tackDir : baseRotDir;
+        s.heading += rotDir * TURN_RATE * dt * Math.abs(steerInput) * ctrlScale;
         // INVARIANT: sailAngle is mutated ONLY here, in response to player trim input.
         // Heading changes, wind shifts, point-of-sail, and optimalSail must never write to s.sailAngle.
         s.sailAngle = Math.max(0, Math.min(MAX_SAIL, s.sailAngle + TRIM_RATE * dt * trimInput * ctrlScale));
 
         // Rudder visual: tilts based on which way we're actually rotating,
         // so the tiller flips correctly after a tack.
-        const rudderTarget = -15 * effTurnSign * steerInput;
+        const rudderTarget = -15 * rotDir * Math.abs(steerInput);
         s.rudderAngle += (rudderTarget - s.rudderAngle) * Math.min(1, dt * 8);
 
         // Wind — STRICTLY player-controlled. Direction and strength are
@@ -514,40 +516,42 @@ export function SailingGame() {
         // applies on top, so deliberate orzar is not blocked entirely.
         const aWind = angleToWind(s.heading, s.windDir);
 
-        // Tack detection: starting a continuous fast turn through the wind
-        // opens a short grace window during which no-go penalties are
-        // suspended. The sail trim itself is never auto-adjusted.
-        const steerSign = Math.sign(turnSign * steerInput) as -1 | 0 | 1;
         // Open / refresh the tack window whenever the player is actively
-        // steering toward the wind near the no-go zone. No speed gate — the
-        // boat must always be allowed to rotate through head-to-wind.
+        // steering toward the wind in the upwind sector. No speed gate —
+        // the boat must always be allowed to rotate through head-to-wind.
         if (
           !s.capsized &&
-          aWind > NOGO_THRESHOLD - 30 &&
+          aWind > NOGO_THRESHOLD - 50 &&
           Math.abs(steerInput) > 0.1 &&
-          steerSign > 0
+          isTurningTowardWind
         ) {
-          if (s.tackTimer <= 0) s.tackDir = steerSign;
+          if (s.tackTimer <= 0) {
+            // Capture the heading-space rotation sign at tack start.
+            s.tackDir = baseRotDir;
+          }
           s.tackTimer = TACK_WINDOW;
         }
 
         if (s.tackTimer > 0) {
           s.tackTimer -= dt;
-          // Cancel only if the player actively reverses steering.
-          const reversed =
-            steerSign !== 0 && s.tackDir !== 0 && steerSign === -s.tackDir;
-          if (reversed) {
+          // Cancel only if the player actively reverses input vs. the
+          // committed rotation direction.
+          const inputMatchesCommitted =
+            steerSign !== 0 && baseRotDir !== 0 && baseRotDir === s.tackDir;
+          const inputOpposesCommitted =
+            steerSign !== 0 && baseRotDir !== 0 && baseRotDir === -s.tackDir;
+          if (inputOpposesCommitted) {
             s.tackTimer = 0;
             s.tackDir = 0;
-          } else if (aWind < NOGO_THRESHOLD - 20 && Math.abs(steerInput) < 0.1) {
-            // Through onto the new tack and player released steering.
+          } else if (aWind < NOGO_THRESHOLD - 20 && !inputMatchesCommitted) {
+            // Through onto the new tack and player released or eased steering.
             s.tackTimer = 0;
             s.tackDir = 0;
           }
         } else if (!s.capsized && aWind > NOGO_THRESHOLD && Math.abs(steerInput) < 0.1) {
           // Auto bear-away only when player is NOT steering — never override input.
           const depth = Math.min(1, (aWind - NOGO_THRESHOLD) / 40);
-          s.heading -= turnSign * NOGO_BEAR_RATE * dt * depth;
+          s.heading -= towardWindDir * NOGO_BEAR_RATE * dt * depth;
         }
         s.prevAWind = aWind;
 
@@ -619,7 +623,7 @@ export function SailingGame() {
         // While tacking, guarantee a minimum coast speed so the boat carries
         // its momentum through head-to-wind instead of stalling.
         if (s.tackTimer > 0) {
-          target = Math.max(target, 0.18);
+          target = Math.max(target, 0.25);
         }
         // Critical heel makes speed unstable + reduced.
         if (!s.capsized && s.heel > HEEL_CRITICAL) {
