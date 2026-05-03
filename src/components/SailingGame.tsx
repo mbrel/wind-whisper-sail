@@ -137,6 +137,7 @@ function createInitialState(width: number, height: number): GameState {
     criticalTimer: 0,
     capsized: false,
     capsizeTimer: 0,
+    debug: false,
   };
 }
 
