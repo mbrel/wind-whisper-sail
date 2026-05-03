@@ -86,8 +86,6 @@ const NOGO_BEAR_RATE = 18; // deg/sec; auto bear-away while in no-go
 // Tacking: short grace window where the boat can cross head-to-wind without
 // being penalised, provided it's moving fast and the player keeps turning.
 const TACK_WINDOW = 1.6;     // seconds of no-go grace
-const TACK_MIN_SPEED = 0.2;  // normalized speed required to start a tack
-const TACK_FAIL_SPEED = 0.05; // mid-tack speed floor; below this the tack stalls
 const TRIM_RATE = 60; // deg/sec
 const MAX_SAIL = 85;
 const MAX_SPEED_PXPS = 25;
