@@ -221,6 +221,42 @@ function computeSpeed(
   return Math.max(0, Math.min(1, speed));
 }
 
+// Heel target: combines wind pressure, over-trim, and load on close-hauled
+// points of sail. Returns 0..~1.2 (capsize threshold ≈ 1.0).
+function computeHeelTarget(
+  heading: number,
+  sailAngle: number,
+  windStrength: number,
+  windDir: number,
+): number {
+  const a = angleToWind(heading, windDir);
+  const intoWind = 180 - a; // 0 = head-to-wind, 180 = dead downwind
+  // Optimal sail for this point of sail (mirrors computeSpeed).
+  const optimalSail = Math.max(5, Math.min(85, intoWind / 2));
+  // Over-trim = sail tighter than optimal. Eased sail → 0 → little heel.
+  const overTrim = Math.max(0, optimalSail - sailAngle); // 0..~85
+
+  // Load factor peaks on close-hauled (a≈110–140), low on broad/run.
+  // Close-hauled (a high) loads the rig sideways; downwind pushes from astern.
+  const loadFactor = Math.max(0.15, Math.sin((a / 180) * Math.PI) * 0.6 + (a > 100 ? (a - 100) / 50 * 0.6 : 0));
+
+  // Wind excess above a baseline (no heel in light air even if mistrimmed).
+  const windExcess = Math.max(0, windStrength - 0.7); // 0..0.7
+
+  // Base heel from over-trim + wind.
+  let h = (overTrim / 35) * windExcess * 1.4 * loadFactor;
+
+  // Even with a perfectly trimmed sail, a strong gust on close-hauled heels.
+  if (a > 110 && windStrength > 1.1) {
+    h += (a - 110) / 40 * (windStrength - 1.1) * 0.6;
+  }
+
+  // No-go zone: sail luffs, no force → no heel.
+  if (a > NOGO_THRESHOLD) h *= 0.1;
+
+  return Math.max(0, Math.min(1.3, h));
+}
+
 function inNoGo(heading: number, windDir: number): boolean {
   return angleToWind(heading, windDir) > NOGO_THRESHOLD;
 }
