@@ -1397,7 +1397,7 @@ function drawWindField(
   ctx.lineCap = "round";
   ctx.lineWidth = Math.max(1.2, lineWidth);
   const chevOffset = (s.windPhase * scrollSpeed) % chevSpacing;
-  const baseChevAlpha = Math.min(0.9, baseAlpha + 0.3);
+  const baseChevAlpha = Math.min(0.7, baseAlpha + 0.18);
   const wing = 4;
   const back = 5;
   for (const lane of lanes) {
