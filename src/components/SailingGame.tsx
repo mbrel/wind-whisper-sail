@@ -1425,15 +1425,23 @@ function drawBoat(ctx: CanvasRenderingContext2D, s: GameState) {
 
   ctx.rotate((s.heading * Math.PI) / 180);
 
-  // Heel: capsized → flop ~78° onto the leeward side; otherwise compress
-  // perpendicular to the bow (local-y) to fake leeward tilt.
-  if (s.capsized) {
-    ctx.rotate(s.heelSide * (Math.PI / 180) * 78);
-  } else if (s.heel > 0.01) {
-    const compress = 1 - Math.min(0.5, s.heel * 0.45);
-    ctx.translate(0, s.heelSide * s.heel * 4);
-    ctx.scale(1, compress);
-  }
+  // Heel & capsize tilt — both expressed as a single rotation so the two
+  // states sit on the same visual axis.
+  //   Normal/critical heel is hard-capped at 55° regardless of how high
+  //   `s.heel` climbs (it stops well short of horizontal).
+  //   Capsize adds an additional rotation up to ~95° (boat on its side),
+  //   driven by `capsizeAnim` which has its own fast-tip / slow-right curve.
+  //   A subtle bob keeps the fallen boat from looking frozen.
+  const now = performance.now();
+  const HEEL_MAX_RAD = (55 * Math.PI) / 180;
+  const CAP_MAX_RAD = (95 * Math.PI) / 180;
+  const heelRad = s.heelSide * Math.min(1, s.heel) * HEEL_MAX_RAD;
+  const capRad = s.heelSide * s.capsizeAnim * CAP_MAX_RAD;
+  const bobRad = s.capsizeAnim * Math.sin(now / 420) * 0.05;
+  // Fade heel out as capsize takes over so we don't double-count rotation.
+  ctx.rotate(heelRad * (1 - s.capsizeAnim) + capRad + bobRad);
+  // Slight sag downward as the boat tips, for weight feel.
+  if (s.capsizeAnim > 0) ctx.translate(0, s.capsizeAnim * 2);
 
   // Hull
   ctx.beginPath();
@@ -1442,7 +1450,7 @@ function drawBoat(ctx: CanvasRenderingContext2D, s: GameState) {
   ctx.quadraticCurveTo(-26, 0, -18, 11);
   ctx.bezierCurveTo(0, 13, 22, 11, 28, 0);
   ctx.closePath();
-  ctx.fillStyle = s.capsized ? "oklch(0.78 0.02 240 / 0.85)" : "oklch(0.97 0.01 80)";
+  ctx.fillStyle = s.capsizeAnim > 0.5 ? "oklch(0.78 0.02 240 / 0.85)" : "oklch(0.97 0.01 80)";
   ctx.fill();
   ctx.strokeStyle = "oklch(0.35 0.05 240)";
   ctx.lineWidth = 2.5;
@@ -1493,7 +1501,10 @@ function drawBoat(ctx: CanvasRenderingContext2D, s: GameState) {
   // Luffing: when in no-go, the sail flaps and deflates.
   const luffing = inNoGo(s.heading, s.windDir);
   const luffWobble = luffing ? Math.sin(performance.now() / 80) * 0.25 : 0;
-  const sa = (s.sailAngle * Math.PI) / 180 + luffWobble;
+  // Slack while capsized: sail loses tension, flaps slowly, belly collapses.
+  const slack = Math.max(0, Math.min(1, (s.capsizeAnim - 0.3) / 0.7));
+  const slackWobble = slack > 0 ? Math.sin(performance.now() / 180) * 0.4 * slack : 0;
+  const sa = (s.sailAngle * Math.PI) / 180 + luffWobble + slackWobble;
 
   // Boom: pivots from mast at (0,0) going aft (-x) and swinging out toward
   // the leeward side (local ±y). At sa=0 it's straight aft along the hull;
@@ -1505,6 +1516,7 @@ function drawBoat(ctx: CanvasRenderingContext2D, s: GameState) {
   // Larger when sail is eased — looks like fabric inflated by wind.
   let belly = (4 + Math.sin(sa) * 10) * 1.2;
   if (luffing) belly *= 0.25;
+  if (slack > 0) belly *= 1 - slack * 0.9;
   const perpX = Math.sin(sa) * side;
   const perpY = Math.cos(sa) * side;
   const ctrlX = clewX / 2 + perpX * belly;
