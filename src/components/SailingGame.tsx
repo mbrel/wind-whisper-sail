@@ -1576,7 +1576,8 @@ function drawBoat(ctx: CanvasRenderingContext2D, s: GameState) {
   const side = 1; // local +y side, fixed
   const sailLen = 40;
   // Luffing: when in no-go, the sail flaps and deflates.
-  const luffing = inNoGo(s.heading, s.windDir);
+  // Luffing is suppressed during a tack — sail keeps drawing through the turn.
+  const luffing = inNoGo(s.heading, s.windDir) && s.tackTimer <= 0;
   const luffWobble = luffing ? Math.sin(performance.now() / 80) * 0.25 : 0;
   // Slack while capsized: sail loses tension, flaps slowly, belly collapses.
   const slack = Math.max(0, Math.min(1, (s.capsizeAnim - 0.3) / 0.7));
