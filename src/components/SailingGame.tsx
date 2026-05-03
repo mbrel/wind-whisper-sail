@@ -45,6 +45,8 @@ const STRINGS = {
 // - Optimal sail angle for a beam reach ≈ 45°.
 
 const TURN_RATE = 60; // deg/sec
+const NOGO_THRESHOLD = 140; // deg; angleToWind above this = no-go zone
+const NOGO_BEAR_RATE = 18; // deg/sec; auto bear-away while in no-go
 const TRIM_RATE = 60; // deg/sec
 const MAX_SAIL = 85;
 const MAX_SPEED_PXPS = 25;
@@ -170,11 +172,24 @@ function computeSpeed(
 
   let speed = pointOfSailFactor * trimFactor * windStrength;
 
+  // No-go zone (≈140°–180° from wind-toward = within ~40° of head-to-wind):
+  // sail luffs, force collapses. Speed approaches a tiny *negative* drift
+  // (boat slides backward) but never a hard zero — the player can always
+  // recover by bearing away.
+  if (a > NOGO_THRESHOLD) {
+    const k = Math.min(1, (a - NOGO_THRESHOLD) / 40); // 0 at 140°, 1 at 180°
+    return Math.max(-0.1, -0.06 * k * windStrength);
+  }
+
   if (a < 150) {
     speed = Math.max(0.3 * windStrength, speed);
   }
 
   return Math.max(0, Math.min(1, speed));
+}
+
+function inNoGo(heading: number, windDir: number): boolean {
+  return angleToWind(heading, windDir) > NOGO_THRESHOLD;
 }
 
 export function SailingGame() {
@@ -337,6 +352,15 @@ export function SailingGame() {
         // VISUAL ONLY: scroll the wind streaks at a constant rate so a
         // constant wind still reads as "blowing". Does not affect physics.
         s.windPhase += dt * (0.6 + s.windStrength * 0.6);
+
+        // No-go zone: apply a small automatic bear-away (turn away from wind)
+        // so a stuck boat naturally falls off and recovers. Player input still
+        // applies on top, so deliberate orzar is not blocked entirely.
+        const aWind = angleToWind(s.heading, s.windDir);
+        if (aWind > NOGO_THRESHOLD) {
+          const depth = Math.min(1, (aWind - NOGO_THRESHOLD) / 40);
+          s.heading -= turnSign * NOGO_BEAR_RATE * dt * depth;
+        }
 
         // Speed.
         const target = computeSpeed(
@@ -1213,7 +1237,10 @@ function drawBoat(ctx: CanvasRenderingContext2D, s: GameState) {
   const side = localWindY >= 0 ? 1 : -1;
 
   const sailLen = 40;
-  const sa = (s.sailAngle * Math.PI) / 180;
+  // Luffing: when in no-go, the sail flaps and deflates.
+  const luffing = inNoGo(s.heading, s.windDir);
+  const luffWobble = luffing ? Math.sin(performance.now() / 80) * 0.25 : 0;
+  const sa = (s.sailAngle * Math.PI) / 180 + luffWobble;
 
   // Boom: pivots from mast at (0,0) going aft (-x) and swinging out toward
   // the leeward side (local ±y). At sa=0 it's straight aft along the hull;
@@ -1223,7 +1250,8 @@ function drawBoat(ctx: CanvasRenderingContext2D, s: GameState) {
 
   // Belly: perpendicular to the boom, pushed further toward leeward (downwind).
   // Larger when sail is eased — looks like fabric inflated by wind.
-  const belly = (4 + Math.sin(sa) * 10) * 1.2;
+  let belly = (4 + Math.sin(sa) * 10) * 1.2;
+  if (luffing) belly *= 0.25;
   const perpX = Math.sin(sa) * side;
   const perpY = Math.cos(sa) * side;
   const ctrlX = clewX / 2 + perpX * belly;
