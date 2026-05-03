@@ -22,6 +22,11 @@ const STRINGS = {
     needsFocus: "Use arrows or drag anywhere",
     finished: "Circuit complete!",
     sailAgain: "Sail again",
+    zoneDown: "Run",
+    zoneBroad: "Broad reach",
+    zoneBeam: "Beam reach",
+    zoneClose: "Close-hauled",
+    zoneNoGo: "No-go",
   },
   es: {
     speed: "Velocidad",
@@ -34,8 +39,17 @@ const STRINGS = {
     needsFocus: "Usa las flechas o arrastra el dedo",
     finished: "¡Circuito completado!",
     sailAgain: "Navegar otra vez",
+    zoneDown: "Empopada",
+    zoneBroad: "Largo",
+    zoneBeam: "Través",
+    zoneClose: "Ceñida",
+    zoneNoGo: "No-go",
   },
 } as const;
+
+// Module-level cached translations so canvas draw fns can read them.
+const LANG = detectLang();
+const T = STRINGS[LANG];
 
 
 // World setup:
