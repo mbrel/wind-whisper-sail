@@ -479,14 +479,20 @@ export function SailingGame() {
         const heelOver = Math.max(0, s.heel - HEEL_CRITICAL); // 0..0.3+
         const ctrlScale = Math.max(0.3, 1 - heelOver * 2.0);
 
-        s.heading += turnSign * TURN_RATE * dt * steerInput * ctrlScale;
+        // While a tack is committed, lock the rotation direction so ArrowUp
+        // keeps spinning the bow the same way as it crosses head-to-wind
+        // (otherwise turnSign flips at the crossover and the boat stalls
+        // pointing into the wind).
+        const effTurnSign =
+          s.tackTimer > 0 && s.tackDir !== 0 ? s.tackDir : turnSign;
+        s.heading += effTurnSign * TURN_RATE * dt * steerInput * ctrlScale;
         // INVARIANT: sailAngle is mutated ONLY here, in response to player trim input.
         // Heading changes, wind shifts, point-of-sail, and optimalSail must never write to s.sailAngle.
         s.sailAngle = Math.max(0, Math.min(MAX_SAIL, s.sailAngle + TRIM_RATE * dt * trimInput * ctrlScale));
 
         // Rudder visual: tilts based on which way we're actually rotating,
         // so the tiller flips correctly after a tack.
-        const rudderTarget = -15 * turnSign * steerInput;
+        const rudderTarget = -15 * effTurnSign * steerInput;
         s.rudderAngle += (rudderTarget - s.rudderAngle) * Math.min(1, dt * 8);
 
         // Wind — STRICTLY player-controlled. Direction and strength are
