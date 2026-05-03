@@ -37,6 +37,10 @@ const STRINGS = {
     speed: "Velocidad",
     windStrength: "Fuerza del viento",
     windDirection: "Dirección del viento",
+    windFrom: "Viento de",
+    cardinals: ["N", "NE", "E", "SE", "S", "SO", "O", "NO"] as [
+      string, string, string, string, string, string, string, string,
+    ],
     headUp: "Orzar",
     bearAway: "Arribar",
     sheetIn: "Cazar vela",
