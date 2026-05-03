@@ -1345,7 +1345,7 @@ function drawBoat(ctx: CanvasRenderingContext2D, s: GameState) {
   ctx.quadraticCurveTo(-26, 0, -18, 11);
   ctx.bezierCurveTo(0, 13, 22, 11, 28, 0);
   ctx.closePath();
-  ctx.fillStyle = "oklch(0.97 0.01 80)";
+  ctx.fillStyle = s.capsized ? "oklch(0.78 0.02 240 / 0.85)" : "oklch(0.97 0.01 80)";
   ctx.fill();
   ctx.strokeStyle = "oklch(0.35 0.05 240)";
   ctx.lineWidth = 2.5;
