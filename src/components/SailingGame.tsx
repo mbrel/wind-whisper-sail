@@ -315,15 +315,15 @@ export function SailingGame() {
   const t = useMemo(() => STRINGS[detectLang()], []);
   const [needsFocus, setNeedsFocus] = useState(true);
   const [speedPct, setSpeedPct] = useState(0);
-  const [windIntensity, setWindIntensity] = useState(60);
+  const [windLevel, setWindLevel] = useState<WindLevel>("medium");
   // Wind FROM direction in compass degrees, clockwise from North (0 = N).
   // Default 0 (wind from N) maps to canvas TO=90° (blows downward), matching
   // the previous default.
   const [windFromDirection, setWindFromDirection] = useState(0);
   // Refs so the animation loop reads the latest values without resubscribing.
-  const windIntensityRef = useRef(windIntensity);
+  const windLevelRef = useRef(windLevel);
   const windFromDirectionRef = useRef(windFromDirection);
-  windIntensityRef.current = windIntensity;
+  windLevelRef.current = windLevel;
   windFromDirectionRef.current = windFromDirection;
 
   const resetGame = () => {
@@ -488,11 +488,10 @@ export function SailingGame() {
         // taken directly from the two sliders; there is no automatic drift,
         // no random shifts, no gusts/lulls. If the player doesn't move a
         // slider, the wind is exactly constant.
-        //   windIntensity (0–100): strength. 60 → 1.0; ranges 0.6–1.4.
+        //   windLevel: discrete Light/Medium/Strong → fixed windStrength.
         //   windFromDirection (0–360): compass FROM direction, degrees CW
         //     from North. Converted to canvas TOWARD: TO = (FROM + 90) mod 360.
-        const intensity01 = windIntensityRef.current / 100; // 0..1
-        s.windStrength = 0.6 + intensity01 * 0.8; // 0.6..1.4
+        s.windStrength = WIND_STRENGTH_BY_LEVEL[windLevelRef.current];
         s.windDir = ((windFromDirectionRef.current + 90) % 360 + 360) % 360;
 
         // VISUAL ONLY: scroll the wind streaks at a constant rate so a
