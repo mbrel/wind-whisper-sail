@@ -1,94 +1,85 @@
-## Tack-through-no-go support
+## Replace wind-direction slider with a compass rose
 
-Goal: let the player cross the wind in a single continuous, fast turn without getting stuck. No changes to general sailing physics — only when a tack is actively detected.
+Switch the wind-direction control from a 0–359° slider to a draggable compass rose that uses the sailor convention "wind FROM". Internally the physics keeps the existing "wind TO" representation — we convert at the boundary.
 
-All edits live in `src/components/SailingGame.tsx`. Physics in `src/lib/sailing/physics.ts` is untouched. Sail trim remains user-controlled.
+### 1. New component `src/components/WindCompass.tsx`
 
-### 1. Track tack state on `GameState`
+A self-contained SVG control:
 
-Add three fields to the `GameState` interface (around line 82) and initialize them at line 125:
+- Props: `value` (0..360, FROM-direction clockwise from North), `onChange`, optional `size`, `label`, `cardinalNames`.
+- Renders a circular dial with:
+  - Outer ring + 16 tick marks (cardinals heavier, intercardinals medium, octants light).
+  - N / E / S / W letter labels (N tinted red).
+  - A wind arrow that runs from the source point (the chosen FROM angle) through the centre, with an arrow head at the downwind end — so the visual flow direction matches the in-scene wind streaks.
+  - Small red dot at the source (where wind comes FROM).
+- Pointer interaction: pointerdown anywhere on the dial captures and starts drag; pointermove updates angle continuously via `atan2(dx, -dy)`; pointerup ends. Smooth, no quantisation. Keyboard support (`ArrowLeft/Right` ±5°).
+- Accessibility: `role="slider"`, `aria-valuemin/max/now`, `aria-valuetext` reading the cardinal name (e.g. "Wind from: NE").
+- Exports a small helper `cardinalFromDeg(deg, names)` returning one of N/NE/E/SE/S/SW/W/NW.
 
-- `tackTimer: number` — seconds remaining in the active tack window (0 = no active tack).
-- `tackDir: -1 | 0 | 1` — sign of the heading rotation that started the tack (so we can detect oscillation/reversal).
-- `prevAWind: number` — last frame's `angleToWind`, used to detect "approaching head-to-wind".
+### 2. Coordinate convention bridge
 
-### 2. Detect a tack starting
+Existing physics uses `windDir` = degrees in the canvas frame, where 0° points right (+x) and 90° points down (+y), and represents the direction wind blows TOWARD.
 
-In the per-frame update (just before the no-go bear-away block at ~line 468), compute `aWind` (already there) and:
-
-- Tack is *eligible to start* when:
-  - `s.speed > TACK_MIN_SPEED` (e.g. 0.35 of normalized speed),
-  - `aWind > NOGO_THRESHOLD - 15` (within ~25° of the no-go wedge — boat is approaching the wind),
-  - `aWind > s.prevAWind` (still turning toward head-to-wind, not away),
-  - the player is actively steering (`Math.abs(steerInput) > 0.1`),
-  - `s.tackTimer <= 0` (not already tacking).
-- When eligible, set `s.tackTimer = TACK_WINDOW` (e.g. 1.2s) and `s.tackDir = Math.sign(turnSign * steerInput)`.
-
-### 3. While tacking, relax no-go
-
-Replace the existing no-go block:
+Compass FROM (degrees clockwise from North/up) maps to canvas TOWARD as:
 
 ```text
-if (s.tackTimer > 0) {
-  s.tackTimer -= dt;
-  // Cancel the tack if the player reverses steering (oscillation guard)
-  // or if speed bleeds below a "fail" floor.
-  const reversed = Math.sign(turnSign * steerInput) === -s.tackDir;
-  if (reversed || s.speed < TACK_FAIL_SPEED) {
-    s.tackTimer = 0;
-  }
-} else if (!s.capsized && aWind > NOGO_THRESHOLD) {
-  // Original auto bear-away — unchanged.
-  const depth = Math.min(1, (aWind - NOGO_THRESHOLD) / 40);
-  s.heading -= turnSign * NOGO_BEAR_RATE * dt * depth;
-}
+windDir_canvas_TO = (windFrom + 90) mod 360
 ```
 
-And in the speed pipeline (the `computeSpeed` no-go branch at line 216 returns a small negative drift). Since `computeSpeed` is pure, gate its no-go penalty at the call site instead: after computing `target` from `computeSpeed`, if `s.tackTimer > 0` and the result is the no-go drift value, replace it with a *coasting* target derived from the boat's current speed:
+Why +90: compass-from "N" (up) means wind coming from above → blows downward → canvas 90°. Adding 180° for "TO" then –180° for swapping the screen-up vs canvas-up flip cancels out, leaving +90. Quick verification:
 
-```text
-let target = computeSpeed(...);
-if (s.tackTimer > 0 && target < 0) {
-  // Coast through the wind: decay from current speed, no negative drift.
-  target = Math.max(0.15, s.speed - dt * 0.4);
-}
-```
+- FROM N (0°) → TO South in screen space → canvas 90° (down) ✓
+- FROM E (90°) → TO West → canvas 180° (left) ✓
+- FROM S (180°) → TO North → canvas 270° (up) ✓
+- FROM W (270°) → TO East → canvas 0° (right) ✓
 
-This keeps all existing physics intact for non-tacking states.
+### 3. Edits in `src/components/SailingGame.tsx`
 
-### 4. End the tack when through
+- **State rename** (around line 296–304):
+  - `windDirection` → `windFromDirection`, `setWindDirection` → `setWindFromDirection`. Default value changes from `90` to `0` (wind from North → blows down → matches existing default).
+  - Update the ref accordingly: `windFromDirectionRef`.
+- **Per-frame conversion** (line 473):
+  ```text
+  s.windDir = ((windFromDirectionRef.current + 90) % 360 + 360) % 360;
+  ```
+  All downstream physics keeps reading `s.windDir` unchanged — no other physics code touches.
+- **UI** (line 808–823): replace the entire `<Slider …windDirection… />` block with:
+  ```tsx
+  <WindCompass
+    value={windFromDirection}
+    onChange={setWindFromDirection}
+    label={t.windFrom}
+    cardinalNames={t.cardinals}
+  />
+  ```
+- **Imports**: add `import { WindCompass } from "./WindCompass";` at the top.
+- Remove the now-unused `<span>{windDirection}°</span>` block (the compass renders its own secondary degree label).
 
-When `aWind` falls back below `NOGO_THRESHOLD - 5` (boat is clearly on the new tack), zero out `s.tackTimer` early so normal physics resume immediately. Otherwise the timer expires naturally after `TACK_WINDOW`.
+### 4. i18n strings (lines 13–48)
 
-If the timer expires while still inside no-go, the boat falls back into the normal no-go regime: speed collapses, auto bear-away kicks back in. This is the realistic failed-tack outcome.
+Add per language:
 
-Update `s.prevAWind = aWind` at the end of the block.
+- en: `windFrom: "Wind from"`, `cardinals: ["N","NE","E","SE","S","SW","W","NW"]`
+- es: `windFrom: "Viento de"`, `cardinals: ["N","NE","E","SE","S","SO","O","NO"]`
 
-### 5. Constants (top of file, near other tuning)
+Keep existing `windDirection` key — still used as the strength row label sibling for backward compat, can be removed or left.
 
-```text
-const TACK_WINDOW = 1.2;        // seconds of no-go grace
-const TACK_MIN_SPEED = 0.35;    // normalized speed required to attempt
-const TACK_FAIL_SPEED = 0.12;   // drops below → tack fails mid-turn
-```
+### 5. In-scene wind streaks (no change needed)
 
-### 6. Visual feedback
+The existing canvas streaks already render based on `s.windDir` (the TOWARD direction) — line 1368 `ctx.rotate(((s.windDir - 90) * Math.PI) / 180)`. Because we still write `s.windDir` correctly, arrows continue to point in the TOWARD (flow) direction. The compass shows FROM. The two are consistent — the arrow on the compass also visually flows away from the source through the centre, matching the scene streaks.
 
-The existing luffing sail rendering (around line 1527) already keys off being in no-go. Wrap that condition so it does *not* luff while `s.tackTimer > 0` — the sail visibly stays drawing through the turn, then snaps to luffing if the tack fails. No new art needed.
+### 6. Optional: relative-wind hint
 
-Optionally fade the wake ring brighter while `tackTimer > 0` (line ~1414) by adding `+ (s.tackTimer > 0 ? 0.08 : 0)` to `ringAlpha`. This is a small reward cue for a clean tack.
+Below the cardinal label, add a small secondary line `→ Beam` / `→ Close-hauled` etc., derived from the existing `pointOfSailZone(s.heading, s.windDir)` evaluated against the latest game state. This is optional polish — defer unless trivial. (We'll add it as a tiny `<span>` in the compass row reading from a ref, no extra subscriptions.)
 
-### 7. Sail trim untouched
+### 7. Validation
 
-`s.sailAngle` remains mutated only at line 443 (player input). Confirmed by the existing INVARIANT comment. A poorly trimmed sail at the moment of tacking will still produce low speed via `computeSpeed`, which feeds into the `TACK_MIN_SPEED` / `TACK_FAIL_SPEED` checks — so bad trim naturally lowers tack success without any auto-trim.
-
-### Validation
-
-- `bunx vitest run` — physics tests untouched, all 9 should still pass.
-- Manual: from a beam reach with full speed, swing the rudder hard across the wind — boat should cross to the new tack in one motion, sail stays drawing.
-- Manual: from a slow start, attempt the same turn — boat should stall in no-go and the auto bear-away should resume.
-- Manual: start a tack, then reverse steering halfway — tack should cancel and normal no-go resumes.
+- `bunx vitest run` — physics untouched, all 9 tests should still pass.
+- Manual: drag the compass arrow — wind streaks in the scene should rotate smoothly and continuously, with the source dot opposite to the flow direction.
+- Manual: set wind from N → streaks blow downward (current default). From E → streaks blow left. From W → streaks blow right.
+- Keyboard: focus compass, arrow keys nudge by 5°.
 
 ### Files
 
-- `src/components/SailingGame.tsx` — `GameState` interface + init, frame update around line 465–475, speed target assignment around line 540–544, sail luff render around line 1527.
+- New: `src/components/WindCompass.tsx`
+- Edited: `src/components/SailingGame.tsx` (state rename, conversion at line 473, UI replacement at lines 808–823, i18n strings, imports)
