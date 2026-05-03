@@ -106,6 +106,7 @@ interface GameState {
   criticalTimer: number;   // seconds spent above HEEL_CAPSIZE
   capsized: boolean;
   capsizeTimer: number;    // seconds remaining until auto-recovery
+  capsizeAnim: number;     // 0..1; visual tip-over progress (fast up, slow down)
   debug: boolean;          // toggled with D — overlay only, no gameplay effect
 }
 
@@ -137,6 +138,7 @@ function createInitialState(width: number, height: number): GameState {
     criticalTimer: 0,
     capsized: false,
     capsizeTimer: 0,
+    capsizeAnim: 0,
     debug: false,
   };
 }
