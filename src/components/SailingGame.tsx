@@ -119,7 +119,7 @@ function createInitialState(width: number, height: number): GameState {
   return {
     boat: { x: waypoints[0].x, y: waypoints[0].y },
     heading: 0,
-    sailAngle: OPTIMAL_SAIL,
+    sailAngle: 45, // neutral starting trim; never derived from optimalSail at runtime
     rudderAngle: 0,
     speed: 0,
     windDir: 90,
@@ -417,7 +417,7 @@ export function SailingGame() {
             s.capsizeTimer = 0;
             s.criticalTimer = 0;
             s.heel = 0.15;
-            s.sailAngle = OPTIMAL_SAIL;
+            // Do NOT auto-trim the sail on recovery — sailAngle is owned by the player.
             s.speed = 0;
           }
           steerInput = 0;
@@ -429,6 +429,8 @@ export function SailingGame() {
         const ctrlScale = Math.max(0.3, 1 - heelOver * 2.0);
 
         s.heading += turnSign * TURN_RATE * dt * steerInput * ctrlScale;
+        // INVARIANT: sailAngle is mutated ONLY here, in response to player trim input.
+        // Heading changes, wind shifts, point-of-sail, and optimalSail must never write to s.sailAngle.
         s.sailAngle = Math.max(0, Math.min(MAX_SAIL, s.sailAngle + TRIM_RATE * dt * trimInput * ctrlScale));
 
         // Rudder visual: tilts based on which way we're actually rotating,
