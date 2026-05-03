@@ -625,7 +625,7 @@ export function SailingGame() {
         // While tacking, guarantee a minimum coast speed so the boat carries
         // its momentum through head-to-wind instead of stalling.
         if (s.tackTimer > 0) {
-          target = Math.max(target, 0.18);
+          target = Math.max(target, 0.25);
         }
         // Critical heel makes speed unstable + reduced.
         if (!s.capsized && s.heel > HEEL_CRITICAL) {
