@@ -409,18 +409,25 @@ export function SailingGame() {
 
         // Capsized: lock controls (no steering, no trimming, no forward force).
         // Player can tap any control input to recover early; otherwise auto-reset.
-        if (s.capsized) {
+        // Visual righting (capsizeAnim) keeps animating after the gameplay flag
+        // clears; we keep controls locked until the boat is mostly upright again.
+        const visuallyDown = s.capsizeAnim > 0.4;
+        if (s.capsized || visuallyDown) {
           const playerWants =
             steerInput !== 0 || trimInput !== 0 ||
             keysRef.current.has(" ") || keysRef.current.has("r") || keysRef.current.has("R");
-          s.capsizeTimer -= dt;
-          if (s.capsizeTimer <= 0 || playerWants) {
-            s.capsized = false;
-            s.capsizeTimer = 0;
-            s.criticalTimer = 0;
-            s.heel = 0.15;
-            // Do NOT auto-trim the sail on recovery — sailAngle is owned by the player.
-            s.speed = 0;
+          if (s.capsized) {
+            s.capsizeTimer -= dt;
+            if (s.capsizeTimer <= 0 || playerWants) {
+              s.capsized = false;
+              s.capsizeTimer = 0;
+              s.criticalTimer = 0;
+              s.heel = 0.15;
+              // Do NOT auto-trim the sail on recovery — sailAngle is owned by the player.
+              s.speed = 0;
+              // capsizeAnim is intentionally NOT reset — it eases back to 0
+              // smoothly to animate the rotation back upright.
+            }
           }
           steerInput = 0;
           trimInput = 0;
@@ -489,6 +496,37 @@ export function SailingGame() {
           }
         }
 
+        // Capsize animation — independent of physics. Fast tip-over with an
+        // accelerating ease-in (sudden loss of stability), slower recovery.
+        {
+          const target = s.capsized ? 1 : 0;
+          const rate = s.capsized ? 6.0 : 1.6;
+          const accel = s.capsized ? 0.4 + s.capsizeAnim * 1.6 : 1;
+          const prev = s.capsizeAnim;
+          const delta = target - s.capsizeAnim;
+          s.capsizeAnim = Math.max(
+            0,
+            Math.min(1, s.capsizeAnim + delta * Math.min(1, dt * rate * accel)),
+          );
+          // Impact splash when the boat first slams onto its side.
+          if (prev < 0.5 && s.capsizeAnim >= 0.5) {
+            for (let i = 0; i < 3; i++) {
+              const ang =
+                (s.heading * Math.PI) / 180 +
+                s.heelSide * (Math.PI / 2) +
+                (Math.random() - 0.5) * 0.8;
+              const r = 8 + Math.random() * 14;
+              s.splashes.push({
+                x: s.boat.x + Math.cos(ang) * r,
+                y: s.boat.y + Math.sin(ang) * r,
+                t: 0,
+                side: s.heelSide,
+              });
+            }
+            s.ripples.push({ x: s.boat.x, y: s.boat.y, t: 0 });
+          }
+        }
+
         // Speed.
         let target = computeSpeed(
           s.heading,
@@ -523,6 +561,14 @@ export function SailingGame() {
         const v = s.speed * MAX_SPEED_PXPS;
         s.boat.x += Math.cos(rad) * v * dt;
         s.boat.y += Math.sin(rad) * v * dt;
+
+        // While capsized: gentle wind-driven drift so the boat doesn't look frozen.
+        if (s.capsizeAnim > 0.2) {
+          const wRad = (s.windDir * Math.PI) / 180;
+          const driftPx = 18 * s.windStrength * dt * s.capsizeAnim;
+          s.boat.x += Math.cos(wRad) * driftPx;
+          s.boat.y += Math.sin(wRad) * driftPx;
+        }
 
 
         // Wake — length scales with speed only.
