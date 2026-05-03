@@ -97,8 +97,15 @@ interface GameState {
   currentTarget: number; // index of next waypoint to reach
   wake: Array<{ x: number; y: number; t: number }>;
   ripples: Array<{ x: number; y: number; t: number }>;
+  splashes: Array<{ x: number; y: number; t: number; side: number }>;
   bounceCooldown: number; // seconds; prevents back-to-back speed penalties
   finished: boolean;
+  // Heeling / failure state
+  heel: number;            // 0..1.2; smoothed leeward tilt magnitude
+  heelSide: number;        // +1 or -1; which side the boat leans toward
+  criticalTimer: number;   // seconds spent above HEEL_CAPSIZE
+  capsized: boolean;
+  capsizeTimer: number;    // seconds remaining until auto-recovery
 }
 
 function createInitialState(width: number, height: number): GameState {
