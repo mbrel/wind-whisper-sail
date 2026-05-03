@@ -92,10 +92,13 @@ export function simulateHeel(
   const trace: HeelStep[] = [];
   for (let i = 0; i < steps; i++) {
     const t = i * dt;
-    const { heading, sailAngle, windStrength, windDir = 90 } = inputsAt(t, i);
+    const inputs = inputsAt(t, i);
+    const { heading, sailAngle, windStrength, windDir = 90, forceHeelTarget } = inputs;
     const target = capsized
       ? 1.1
-      : computeHeelTarget(heading, sailAngle, windStrength, windDir);
+      : forceHeelTarget !== undefined
+        ? forceHeelTarget
+        : computeHeelTarget(heading, sailAngle, windStrength, windDir);
     const rate = target > heel ? 2.5 : 1.4;
     heel += (target - heel) * Math.min(1, dt * rate);
 
