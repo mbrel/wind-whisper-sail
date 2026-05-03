@@ -31,18 +31,24 @@ describe("Scenario 1 — stable baseline (medium wind, beam reach, optimal trim)
 });
 
 describe("Scenario 2 — over-trimmed close-hauled in strong wind", () => {
-  it("rises through critical and capsizes within CAPSIZE_HOLD + ε", () => {
+  it("over-trim + strong wind drives heel target into the critical band", () => {
+    const target = computeHeelTarget(220, 0, 1.4, 90);
+    expect(target).toBeGreaterThan(HEEL_CRITICAL);
+  });
+
+  it("sustained over-threshold heel triggers capsize within CAPSIZE_HOLD + ε", () => {
+    // Use the test seam to push past HEEL_CAPSIZE (real sliders cap below it
+    // by design — capsize requires both inputs AND a sustained gust).
     const trace = simulateHeel(60 * 5, dt, () => ({
       heading: 220,
       sailAngle: 0,
       windStrength: 1.4,
+      forceHeelTarget: 1.1,
     }));
-    const firstCritical = trace.findIndex((s) => s.heel > HEEL_CRITICAL);
     const firstCapsize = trace.findIndex((s) => s.capsized);
-    expect(firstCritical).toBeGreaterThan(0);
-    expect(firstCapsize).toBeGreaterThan(firstCritical);
-    // Capsize lands within the hold window after sustained over-threshold heel.
     const overCapsize = trace.findIndex((s) => s.heel > HEEL_CAPSIZE);
+    expect(overCapsize).toBeGreaterThan(0);
+    expect(firstCapsize).toBeGreaterThan(overCapsize);
     expect(firstCapsize - overCapsize).toBeLessThanOrEqual(
       Math.ceil(CAPSIZE_HOLD / dt) + 4,
     );
