@@ -476,11 +476,11 @@ export function SailingGame() {
         // no random shifts, no gusts/lulls. If the player doesn't move a
         // slider, the wind is exactly constant.
         //   windIntensity (0–100): strength. 60 → 1.0; ranges 0.6–1.4.
-        //   windDirection (0–360): direction wind blows TOWARD, in degrees.
-        //                          90 = downward (default).
+        //   windFromDirection (0–360): compass FROM direction, degrees CW
+        //     from North. Converted to canvas TOWARD: TO = (FROM + 90) mod 360.
         const intensity01 = windIntensityRef.current / 100; // 0..1
         s.windStrength = 0.6 + intensity01 * 0.8; // 0.6..1.4
-        s.windDir = ((windDirectionRef.current % 360) + 360) % 360;
+        s.windDir = ((windFromDirectionRef.current + 90) % 360 + 360) % 360;
 
         // VISUAL ONLY: scroll the wind streaks at a constant rate so a
         // constant wind still reads as "blowing". Does not affect physics.
