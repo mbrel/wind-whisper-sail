@@ -245,17 +245,22 @@ function computeSpeed(
 
   let speed = pointOfSailFactor * trimFactor * windStrength;
 
-  // No-go zone (≈140°–180° from wind-toward = within ~40° of head-to-wind):
-  // sail luffs, force collapses. Speed approaches a tiny *negative* drift
-  // (boat slides backward) but never a hard zero — the player can always
-  // recover by bearing away.
-  if (a > NOGO_THRESHOLD) {
-    const k = Math.min(1, (a - NOGO_THRESHOLD) / 40); // 0 at 140°, 1 at 180°
-    return Math.max(-0.1, -0.06 * k * windStrength);
+  // No-go zone: sail luffs and force collapses ONLY when very close to
+  // head-to-wind (>165°). Between NOGO_THRESHOLD and 165° we still enforce a
+  // minimum forward speed so the boat keeps steerage and the player can always
+  // bear away to recover. Above 165° the boat drifts gently backward.
+  if (a > 165) {
+    const k = Math.min(1, (a - 165) / 15); // 0 at 165°, 1 at 180°
+    return Math.max(-0.08, -0.05 * k * windStrength);
   }
 
+  // Minimum speed floor: at least ~25% of wind strength whenever we're not in
+  // the deep no-go cone, so the boat never feels frozen.
+  const minSpeed = 0.25 * windStrength;
   if (a < 150) {
     speed = Math.max(0.3 * windStrength, speed);
+  } else {
+    speed = Math.max(minSpeed, speed);
   }
 
   return Math.max(0, Math.min(1, speed));
