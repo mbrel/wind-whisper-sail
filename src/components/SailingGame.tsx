@@ -67,6 +67,12 @@ const MAX_SPEED_PXPS = 25;
 const FINISH_RADIUS = 36;
 const OPTIMAL_SAIL = 45; // for a beam reach with wind from abeam
 
+// Heel / capsize thresholds (heel is normalized 0..1+).
+const HEEL_CRITICAL = 0.7;   // sluggish controls, splashes
+const HEEL_CAPSIZE = 0.95;   // sustained → tip over
+const CAPSIZE_HOLD = 1.2;    // seconds above HEEL_CAPSIZE before capsizing
+const CAPSIZE_RESET = 3.0;   // seconds capsized before auto-recovery
+
 interface Waypoint {
   id: "A" | "B" | "C" | "D";
   x: number;
@@ -91,8 +97,15 @@ interface GameState {
   currentTarget: number; // index of next waypoint to reach
   wake: Array<{ x: number; y: number; t: number }>;
   ripples: Array<{ x: number; y: number; t: number }>;
+  splashes: Array<{ x: number; y: number; t: number; side: number }>;
   bounceCooldown: number; // seconds; prevents back-to-back speed penalties
   finished: boolean;
+  // Heeling / failure state
+  heel: number;            // 0..1.2; smoothed leeward tilt magnitude
+  heelSide: number;        // +1 or -1; which side the boat leans toward
+  criticalTimer: number;   // seconds spent above HEEL_CAPSIZE
+  capsized: boolean;
+  capsizeTimer: number;    // seconds remaining until auto-recovery
 }
 
 function createInitialState(width: number, height: number): GameState {
@@ -115,8 +128,14 @@ function createInitialState(width: number, height: number): GameState {
     currentTarget: 1,
     wake: [],
     ripples: [],
+    splashes: [],
     bounceCooldown: 0,
     finished: false,
+    heel: 0,
+    heelSide: 1,
+    criticalTimer: 0,
+    capsized: false,
+    capsizeTimer: 0,
   };
 }
 
@@ -200,6 +219,42 @@ function computeSpeed(
   }
 
   return Math.max(0, Math.min(1, speed));
+}
+
+// Heel target: combines wind pressure, over-trim, and load on close-hauled
+// points of sail. Returns 0..~1.2 (capsize threshold ≈ 1.0).
+function computeHeelTarget(
+  heading: number,
+  sailAngle: number,
+  windStrength: number,
+  windDir: number,
+): number {
+  const a = angleToWind(heading, windDir);
+  const intoWind = 180 - a; // 0 = head-to-wind, 180 = dead downwind
+  // Optimal sail for this point of sail (mirrors computeSpeed).
+  const optimalSail = Math.max(5, Math.min(85, intoWind / 2));
+  // Over-trim = sail tighter than optimal. Eased sail → 0 → little heel.
+  const overTrim = Math.max(0, optimalSail - sailAngle); // 0..~85
+
+  // Load factor peaks on close-hauled (a≈110–140), low on broad/run.
+  // Close-hauled (a high) loads the rig sideways; downwind pushes from astern.
+  const loadFactor = Math.max(0.15, Math.sin((a / 180) * Math.PI) * 0.6 + (a > 100 ? (a - 100) / 50 * 0.6 : 0));
+
+  // Wind excess above a baseline (no heel in light air even if mistrimmed).
+  const windExcess = Math.max(0, windStrength - 0.7); // 0..0.7
+
+  // Base heel from over-trim + wind.
+  let h = (overTrim / 35) * windExcess * 1.4 * loadFactor;
+
+  // Even with a perfectly trimmed sail, a strong gust on close-hauled heels.
+  if (a > 110 && windStrength > 1.1) {
+    h += (a - 110) / 40 * (windStrength - 1.1) * 0.6;
+  }
+
+  // No-go zone: sail luffs, no force → no heel.
+  if (a > NOGO_THRESHOLD) h *= 0.1;
+
+  return Math.max(0, Math.min(1.3, h));
 }
 
 function inNoGo(heading: number, windDir: number): boolean {
@@ -344,8 +399,31 @@ export function SailingGame() {
         trimInput += ax.trim;
         trimInput = Math.max(-1, Math.min(1, trimInput));
 
-        s.heading += turnSign * TURN_RATE * dt * steerInput;
-        s.sailAngle = Math.max(0, Math.min(MAX_SAIL, s.sailAngle + TRIM_RATE * dt * trimInput));
+        // Capsized: lock controls (no steering, no trimming, no forward force).
+        // Player can tap any control input to recover early; otherwise auto-reset.
+        if (s.capsized) {
+          const playerWants =
+            steerInput !== 0 || trimInput !== 0 ||
+            keysRef.current.has(" ") || keysRef.current.has("r") || keysRef.current.has("R");
+          s.capsizeTimer -= dt;
+          if (s.capsizeTimer <= 0 || playerWants) {
+            s.capsized = false;
+            s.capsizeTimer = 0;
+            s.criticalTimer = 0;
+            s.heel = 0.15;
+            s.sailAngle = OPTIMAL_SAIL;
+            s.speed = 0;
+          }
+          steerInput = 0;
+          trimInput = 0;
+        }
+
+        // Critical-heel: reduced control responsiveness.
+        const heelOver = Math.max(0, s.heel - HEEL_CRITICAL); // 0..0.3+
+        const ctrlScale = Math.max(0.3, 1 - heelOver * 2.0);
+
+        s.heading += turnSign * TURN_RATE * dt * steerInput * ctrlScale;
+        s.sailAngle = Math.max(0, Math.min(MAX_SAIL, s.sailAngle + TRIM_RATE * dt * trimInput * ctrlScale));
 
         // Rudder visual: tilts based on which way we're actually rotating,
         // so the tiller flips correctly after a tack.
@@ -371,27 +449,71 @@ export function SailingGame() {
         // so a stuck boat naturally falls off and recovers. Player input still
         // applies on top, so deliberate orzar is not blocked entirely.
         const aWind = angleToWind(s.heading, s.windDir);
-        if (aWind > NOGO_THRESHOLD) {
+        if (!s.capsized && aWind > NOGO_THRESHOLD) {
           const depth = Math.min(1, (aWind - NOGO_THRESHOLD) / 40);
           s.heading -= turnSign * NOGO_BEAR_RATE * dt * depth;
         }
 
+        // Heel update — leeward side derived from wind side relative to bow.
+        const relRadH = ((s.windDir - s.heading) * Math.PI) / 180;
+        s.heelSide = Math.sin(relRadH) >= 0 ? 1 : -1;
+        const heelTarget = s.capsized
+          ? 1.1
+          : computeHeelTarget(s.heading, s.sailAngle, s.windStrength, s.windDir);
+        // Faster up than down → gusts spike, recovery feels physical.
+        const heelRate = heelTarget > s.heel ? 2.5 : 1.4;
+        s.heel += (heelTarget - s.heel) * Math.min(1, dt * heelRate);
+
+        // Track time spent past the capsize threshold; tip over if sustained.
+        if (!s.capsized) {
+          if (s.heel > HEEL_CAPSIZE) {
+            s.criticalTimer += dt;
+            if (s.criticalTimer >= CAPSIZE_HOLD) {
+              s.capsized = true;
+              s.capsizeTimer = CAPSIZE_RESET;
+              s.speed = 0;
+              s.ripples.push({ x: s.boat.x, y: s.boat.y, t: 0 });
+            }
+          } else {
+            s.criticalTimer = Math.max(0, s.criticalTimer - dt * 1.5);
+          }
+        }
+
         // Speed.
-        const target = computeSpeed(
+        let target = computeSpeed(
           s.heading,
           s.sailAngle,
           s.windStrength,
           s.windDir,
         );
+        // Critical heel makes speed unstable + reduced.
+        if (!s.capsized && s.heel > HEEL_CRITICAL) {
+          const drag = 1 - Math.min(0.55, (s.heel - HEEL_CRITICAL) * 0.9);
+          const wobble = 1 + Math.sin(now / 90) * 0.08 * (s.heel - HEEL_CRITICAL);
+          target = target * drag * wobble;
+        }
+        if (s.capsized) target = 0;
         s.speed += (target - s.speed) * Math.min(1, dt * 5);
 
-        // (Stability wobble removed — spec excludes turbulence/luffing.)
+        // Splashes: spawn occasionally while heeled past critical.
+        if (!s.capsized && s.heel > HEEL_CRITICAL && Math.random() < dt * 6) {
+          const railRad = (s.heading * Math.PI) / 180 + s.heelSide * Math.PI / 2;
+          s.splashes.push({
+            x: s.boat.x + Math.cos(railRad) * 14,
+            y: s.boat.y + Math.sin(railRad) * 14,
+            t: 0,
+            side: s.heelSide,
+          });
+        }
+        for (const sp of s.splashes) sp.t += dt;
+        s.splashes = s.splashes.filter((sp) => sp.t < 0.7);
 
         // Move
         const rad = (s.heading * Math.PI) / 180;
         const v = s.speed * MAX_SPEED_PXPS;
         s.boat.x += Math.cos(rad) * v * dt;
         s.boat.y += Math.sin(rad) * v * dt;
+
 
         // Wake — length scales with speed only.
         if (s.speed > 0.01) {
@@ -1194,7 +1316,27 @@ function drawBoat(ctx: CanvasRenderingContext2D, s: GameState) {
   ctx.lineWidth = 1;
   ctx.stroke();
 
+  // Splash particles at the leeward rail (drawn world-aligned, before rotation).
+  for (const sp of s.splashes) {
+    const a = Math.max(0, 1 - sp.t / 0.7);
+    ctx.beginPath();
+    ctx.arc(sp.x - s.boat.x, sp.y - s.boat.y, 3 + sp.t * 14, 0, Math.PI * 2);
+    ctx.strokeStyle = `oklch(0.97 0.02 220 / ${a * 0.6})`;
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+  }
+
   ctx.rotate((s.heading * Math.PI) / 180);
+
+  // Heel: capsized → flop ~78° onto the leeward side; otherwise compress
+  // perpendicular to the bow (local-y) to fake leeward tilt.
+  if (s.capsized) {
+    ctx.rotate(s.heelSide * (Math.PI / 180) * 78);
+  } else if (s.heel > 0.01) {
+    const compress = 1 - Math.min(0.5, s.heel * 0.45);
+    ctx.translate(0, s.heelSide * s.heel * 4);
+    ctx.scale(1, compress);
+  }
 
   // Hull
   ctx.beginPath();
@@ -1203,7 +1345,7 @@ function drawBoat(ctx: CanvasRenderingContext2D, s: GameState) {
   ctx.quadraticCurveTo(-26, 0, -18, 11);
   ctx.bezierCurveTo(0, 13, 22, 11, 28, 0);
   ctx.closePath();
-  ctx.fillStyle = "oklch(0.97 0.01 80)";
+  ctx.fillStyle = s.capsized ? "oklch(0.78 0.02 240 / 0.85)" : "oklch(0.97 0.01 80)";
   ctx.fill();
   ctx.strokeStyle = "oklch(0.35 0.05 240)";
   ctx.lineWidth = 2.5;
