@@ -24,6 +24,15 @@ export function angleToWind(heading: number, windDir = 90): number {
   return (Math.acos(Math.max(-1, Math.min(1, dot))) * 180) / Math.PI;
 }
 
+// Signed shortest angle from boat heading to the wind-FROM direction,
+// in degrees, range (-180, 180]. Sign indicates rotation direction (in
+// heading-degree space) needed to reduce angleToWind.
+export function signedHeadingToWind(heading: number, windDir = 90): number {
+  const windFrom = (windDir + 180) % 360;
+  const d = ((windFrom - heading + 540) % 360) - 180;
+  return d;
+}
+
 // ===== Heel / capsize thresholds (mirrors SailingGame.tsx) =====
 export const HEEL_CRITICAL = 0.7;
 export const HEEL_CAPSIZE = 0.95;
