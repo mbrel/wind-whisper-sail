@@ -1530,7 +1530,10 @@ function drawBoat(ctx: CanvasRenderingContext2D, s: GameState) {
   // Slack while capsized: sail loses tension, flaps slowly, belly collapses.
   const slack = Math.max(0, Math.min(1, (s.capsizeAnim - 0.3) / 0.7));
   const slackWobble = slack > 0 ? Math.sin(performance.now() / 180) * 0.4 * slack : 0;
-  const sa = (s.sailAngle * Math.PI) / 180 + luffWobble + slackWobble;
+  // Stress shimmer: in the critical band the sail is over-loaded — add a
+  // tiny high-frequency tremor so it visibly vibrates under tension.
+  const stressShimmer = crit > 0 ? Math.sin(now / 22) * 0.02 * crit : 0;
+  const sa = (s.sailAngle * Math.PI) / 180 + luffWobble + slackWobble + stressShimmer;
 
   // Boom: pivots from mast at (0,0) going aft (-x) and swinging out toward
   // the leeward side (local ±y). At sa=0 it's straight aft along the hull;
@@ -1540,9 +1543,11 @@ function drawBoat(ctx: CanvasRenderingContext2D, s: GameState) {
 
   // Belly: perpendicular to the boom, pushed further toward leeward (downwind).
   // Larger when sail is eased — looks like fabric inflated by wind.
+  // Critical heel = sail is overloaded → belly flattens (tight, stressed).
   let belly = (4 + Math.sin(sa) * 10) * 1.2;
   if (luffing) belly *= 0.25;
   if (slack > 0) belly *= 1 - slack * 0.9;
+  if (crit > 0) belly *= 1 - crit * 0.55;
   const perpX = Math.sin(sa) * side;
   const perpY = Math.cos(sa) * side;
   const ctrlX = clewX / 2 + perpX * belly;
