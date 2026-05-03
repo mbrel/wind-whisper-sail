@@ -353,6 +353,15 @@ export function SailingGame() {
         // constant wind still reads as "blowing". Does not affect physics.
         s.windPhase += dt * (0.6 + s.windStrength * 0.6);
 
+        // No-go zone: apply a small automatic bear-away (turn away from wind)
+        // so a stuck boat naturally falls off and recovers. Player input still
+        // applies on top, so deliberate orzar is not blocked entirely.
+        const aWind = angleToWind(s.heading, s.windDir);
+        if (aWind > NOGO_THRESHOLD) {
+          const depth = Math.min(1, (aWind - NOGO_THRESHOLD) / 40);
+          s.heading -= turnSign * NOGO_BEAR_RATE * dt * depth;
+        }
+
         // Speed.
         const target = computeSpeed(
           s.heading,
