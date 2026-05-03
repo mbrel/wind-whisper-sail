@@ -1316,7 +1316,27 @@ function drawBoat(ctx: CanvasRenderingContext2D, s: GameState) {
   ctx.lineWidth = 1;
   ctx.stroke();
 
+  // Splash particles at the leeward rail (drawn world-aligned, before rotation).
+  for (const sp of s.splashes) {
+    const a = Math.max(0, 1 - sp.t / 0.7);
+    ctx.beginPath();
+    ctx.arc(sp.x - s.boat.x, sp.y - s.boat.y, 3 + sp.t * 14, 0, Math.PI * 2);
+    ctx.strokeStyle = `oklch(0.97 0.02 220 / ${a * 0.6})`;
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+  }
+
   ctx.rotate((s.heading * Math.PI) / 180);
+
+  // Heel: capsized → flop ~78° onto the leeward side; otherwise compress
+  // perpendicular to the bow (local-y) to fake leeward tilt.
+  if (s.capsized) {
+    ctx.rotate(s.heelSide * (Math.PI / 180) * 78);
+  } else if (s.heel > 0.01) {
+    const compress = 1 - Math.min(0.5, s.heel * 0.45);
+    ctx.translate(0, s.heelSide * s.heel * 4);
+    ctx.scale(1, compress);
+  }
 
   // Hull
   ctx.beginPath();
