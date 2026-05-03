@@ -777,7 +777,7 @@ export function SailingGame() {
 
   return (
     <div
-      className="relative h-screen w-screen overflow-hidden bg-[oklch(0.92_0.04_220)]"
+      className="relative h-[100dvh] w-screen overflow-hidden bg-[oklch(0.92_0.04_220)]"
       onClick={() => canvasRef.current?.focus()}
     >
       <canvas ref={canvasRef} className="absolute inset-0" />
@@ -790,7 +790,7 @@ export function SailingGame() {
             className="pointer-events-auto absolute left-3 top-3 z-10 select-none rounded-lg bg-background/45 px-2.5 py-1.5 ring-1 ring-foreground/5 backdrop-blur-md"
             style={{ touchAction: "none" }}
           >
-            <div className="flex items-center gap-2.5">
+            <div className="flex flex-col items-start gap-1 sm:flex-row sm:items-center sm:gap-2.5">
               <span className="text-[10px] font-medium uppercase tracking-wider text-foreground/55">
                 {t.windStrength}
               </span>
@@ -804,13 +804,13 @@ export function SailingGame() {
                 }}
                 className="gap-1"
               >
-                <ToggleGroupItem value="light" className="h-7 px-2 text-[11px]">
+                <ToggleGroupItem value="light" className="h-7 px-1.5 text-[10px] sm:px-2 sm:text-[11px]">
                   {t.windLight}
                 </ToggleGroupItem>
-                <ToggleGroupItem value="medium" className="h-7 px-2 text-[11px]">
+                <ToggleGroupItem value="medium" className="h-7 px-1.5 text-[10px] sm:px-2 sm:text-[11px]">
                   {t.windMedium}
                 </ToggleGroupItem>
-                <ToggleGroupItem value="strong" className="h-7 px-2 text-[11px]">
+                <ToggleGroupItem value="strong" className="h-7 px-1.5 text-[10px] sm:px-2 sm:text-[11px]">
                   {t.windStrong}
                 </ToggleGroupItem>
               </ToggleGroup>
