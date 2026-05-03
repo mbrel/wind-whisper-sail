@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Slider } from "@/components/ui/slider";
+import { WindCompass } from "./WindCompass";
 
 // ===== i18n: Spanish for es-* browsers, English otherwise. =====
 function detectLang(): "es" | "en" {
@@ -15,6 +16,10 @@ const STRINGS = {
     speed: "Speed",
     windStrength: "Wind strength",
     windDirection: "Wind direction",
+    windFrom: "Wind from",
+    cardinals: ["N", "NE", "E", "SE", "S", "SW", "W", "NW"] as [
+      string, string, string, string, string, string, string, string,
+    ],
     headUp: "Head up",
     bearAway: "Bear away",
     sheetIn: "Sheet in",
@@ -32,6 +37,10 @@ const STRINGS = {
     speed: "Velocidad",
     windStrength: "Fuerza del viento",
     windDirection: "Dirección del viento",
+    windFrom: "Viento de",
+    cardinals: ["N", "NE", "E", "SE", "S", "SO", "O", "NO"] as [
+      string, string, string, string, string, string, string, string,
+    ],
     headUp: "Orzar",
     bearAway: "Arribar",
     sheetIn: "Cazar vela",
@@ -294,14 +303,15 @@ export function SailingGame() {
   const [needsFocus, setNeedsFocus] = useState(true);
   const [speedPct, setSpeedPct] = useState(0);
   const [windIntensity, setWindIntensity] = useState(60);
-  // Wind direction in degrees, where wind blows TOWARD. 90 = downward (default).
-  const [windDirection, setWindDirection] = useState(90);
-  // Refs so the animation loop reads the latest slider values without
-  // resubscribing.
+  // Wind FROM direction in compass degrees, clockwise from North (0 = N).
+  // Default 0 (wind from N) maps to canvas TO=90° (blows downward), matching
+  // the previous default.
+  const [windFromDirection, setWindFromDirection] = useState(0);
+  // Refs so the animation loop reads the latest values without resubscribing.
   const windIntensityRef = useRef(windIntensity);
-  const windDirectionRef = useRef(windDirection);
+  const windFromDirectionRef = useRef(windFromDirection);
   windIntensityRef.current = windIntensity;
-  windDirectionRef.current = windDirection;
+  windFromDirectionRef.current = windFromDirection;
 
   const resetGame = () => {
     const canvas = canvasRef.current;
@@ -466,11 +476,11 @@ export function SailingGame() {
         // no random shifts, no gusts/lulls. If the player doesn't move a
         // slider, the wind is exactly constant.
         //   windIntensity (0–100): strength. 60 → 1.0; ranges 0.6–1.4.
-        //   windDirection (0–360): direction wind blows TOWARD, in degrees.
-        //                          90 = downward (default).
+        //   windFromDirection (0–360): compass FROM direction, degrees CW
+        //     from North. Converted to canvas TOWARD: TO = (FROM + 90) mod 360.
         const intensity01 = windIntensityRef.current / 100; // 0..1
         s.windStrength = 0.6 + intensity01 * 0.8; // 0.6..1.4
-        s.windDir = ((windDirectionRef.current % 360) + 360) % 360;
+        s.windDir = ((windFromDirectionRef.current + 90) % 360 + 360) % 360;
 
         // VISUAL ONLY: scroll the wind streaks at a constant rate so a
         // constant wind still reads as "blowing". Does not affect physics.
@@ -806,20 +816,13 @@ export function SailingGame() {
                   </span>
                 </div>
                 <div className="flex items-center gap-3">
-                  <span className="w-28 shrink-0 text-[10px] font-medium uppercase tracking-wider text-foreground/55 sm:w-auto">
-                    {t.windDirection}
-                  </span>
-                  <Slider
-                    value={[windDirection]}
-                    onValueChange={(v) => setWindDirection(v[0])}
-                    min={0}
-                    max={359}
-                    step={1}
-                    className="flex-1 sm:w-32 sm:flex-none"
+                  <WindCompass
+                    value={windFromDirection}
+                    onChange={setWindFromDirection}
+                    label={t.windFrom}
+                    cardinalNames={t.cardinals}
+                    size={88}
                   />
-                  <span className="w-9 text-right font-mono text-xs tabular-nums text-foreground/80">
-                    {windDirection}°
-                  </span>
                 </div>
               </div>
             </div>
