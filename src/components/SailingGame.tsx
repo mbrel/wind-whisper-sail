@@ -1237,7 +1237,10 @@ function drawBoat(ctx: CanvasRenderingContext2D, s: GameState) {
   const side = localWindY >= 0 ? 1 : -1;
 
   const sailLen = 40;
-  const sa = (s.sailAngle * Math.PI) / 180;
+  // Luffing: when in no-go, the sail flaps and deflates.
+  const luffing = inNoGo(s.heading, s.windDir);
+  const luffWobble = luffing ? Math.sin(performance.now() / 80) * 0.25 : 0;
+  const sa = (s.sailAngle * Math.PI) / 180 + luffWobble;
 
   // Boom: pivots from mast at (0,0) going aft (-x) and swinging out toward
   // the leeward side (local ±y). At sa=0 it's straight aft along the hull;
@@ -1247,7 +1250,8 @@ function drawBoat(ctx: CanvasRenderingContext2D, s: GameState) {
 
   // Belly: perpendicular to the boom, pushed further toward leeward (downwind).
   // Larger when sail is eased — looks like fabric inflated by wind.
-  const belly = (4 + Math.sin(sa) * 10) * 1.2;
+  let belly = (4 + Math.sin(sa) * 10) * 1.2;
+  if (luffing) belly *= 0.25;
   const perpX = Math.sin(sa) * side;
   const perpY = Math.cos(sa) * side;
   const ctrlX = clewX / 2 + perpX * belly;
