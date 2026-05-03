@@ -518,33 +518,34 @@ export function SailingGame() {
         // opens a short grace window during which no-go penalties are
         // suspended. The sail trim itself is never auto-adjusted.
         const steerSign = Math.sign(turnSign * steerInput) as -1 | 0 | 1;
+        // Open / refresh the tack window whenever the player is actively
+        // steering toward the wind near the no-go zone. No speed gate — the
+        // boat must always be allowed to rotate through head-to-wind.
         if (
-          s.tackTimer <= 0 &&
           !s.capsized &&
-          s.speed > TACK_MIN_SPEED &&
           aWind > NOGO_THRESHOLD - 30 &&
-          aWind > s.prevAWind &&
-          Math.abs(steerInput) > 0.1
+          Math.abs(steerInput) > 0.1 &&
+          steerSign > 0
         ) {
+          if (s.tackTimer <= 0) s.tackDir = steerSign;
           s.tackTimer = TACK_WINDOW;
-          s.tackDir = steerSign;
         }
 
         if (s.tackTimer > 0) {
           s.tackTimer -= dt;
-          // Cancel the tack if the player reverses steering (oscillation)
-          // or if the boat bleeds below the fail floor mid-turn.
+          // Cancel only if the player actively reverses steering.
           const reversed =
             steerSign !== 0 && s.tackDir !== 0 && steerSign === -s.tackDir;
-          if (reversed || s.speed < TACK_FAIL_SPEED) {
+          if (reversed) {
             s.tackTimer = 0;
             s.tackDir = 0;
-          } else if (aWind < NOGO_THRESHOLD - 5) {
-            // Boat is clearly through onto the new tack — end early.
+          } else if (aWind < NOGO_THRESHOLD - 20 && Math.abs(steerInput) < 0.1) {
+            // Through onto the new tack and player released steering.
             s.tackTimer = 0;
             s.tackDir = 0;
           }
-        } else if (!s.capsized && aWind > NOGO_THRESHOLD) {
+        } else if (!s.capsized && aWind > NOGO_THRESHOLD && Math.abs(steerInput) < 0.1) {
+          // Auto bear-away only when player is NOT steering — never override input.
           const depth = Math.min(1, (aWind - NOGO_THRESHOLD) / 40);
           s.heading -= turnSign * NOGO_BEAR_RATE * dt * depth;
         }
