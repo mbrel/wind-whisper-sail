@@ -562,81 +562,122 @@ export function SailingGame() {
   );
 }
 
-// ===== Touch controls =====
+// ===== Touch surface (drag-anywhere joystick) =====
+//
+// Mobile-only full-screen drag handler. Maps the displacement of the active
+// finger from its touch-start point into two analog axes:
+//   horizontal drag → trim  (right = amollar / ease, left = cazar / sheet in)
+//   vertical drag   → steer (up = orzar / toward wind, down = arribar)
+// Dead zone of 12px around the start, full input at 80px+. Released = zero.
 
-function TouchControls({
-  onPress,
+const TOUCH_DEAD = 12;
+const TOUCH_MAX = 80;
+
+function TouchSurface({
+  axisRef,
+  setIndicator,
+  indicator,
+  onActivity,
 }: {
-  onPress: (key: string, down: boolean) => void;
+  axisRef: React.MutableRefObject<{ steer: number; trim: number }>;
+  setIndicator: (v: { startX: number; startY: number; x: number; y: number } | null) => void;
+  indicator: { startX: number; startY: number; x: number; y: number } | null;
+  onActivity: () => void;
 }) {
-  const bind = (key: string) => {
-    const press = (e: React.PointerEvent) => {
-      e.preventDefault();
-      (e.target as Element).setPointerCapture?.(e.pointerId);
-      onPress(key, true);
-    };
-    const release = (e: React.PointerEvent) => {
-      e.preventDefault();
-      onPress(key, false);
-    };
-    return {
-      onPointerDown: press,
-      onPointerUp: release,
-      onPointerCancel: release,
-      onPointerLeave: release,
-    };
+  const activePointer = useRef<number | null>(null);
+  const startRef = useRef<{ x: number; y: number } | null>(null);
+
+  const reset = () => {
+    activePointer.current = null;
+    startRef.current = null;
+    axisRef.current.steer = 0;
+    axisRef.current.trim = 0;
+    setIndicator(null);
   };
 
-  const btn =
-    "flex items-center justify-center rounded-full bg-foreground/15 text-background backdrop-blur-md select-none active:bg-foreground/30 transition shadow-md";
+  const onPointerDown = (e: React.PointerEvent) => {
+    if (e.pointerType === "mouse") return; // touch / pen only
+    if (activePointer.current !== null) return;
+    e.preventDefault();
+    (e.target as Element).setPointerCapture?.(e.pointerId);
+    activePointer.current = e.pointerId;
+    startRef.current = { x: e.clientX, y: e.clientY };
+    setIndicator({ startX: e.clientX, startY: e.clientY, x: e.clientX, y: e.clientY });
+    onActivity();
+  };
+
+  const onPointerMove = (e: React.PointerEvent) => {
+    if (e.pointerId !== activePointer.current || !startRef.current) return;
+    e.preventDefault();
+    const dx = e.clientX - startRef.current.x;
+    const dy = e.clientY - startRef.current.y;
+    const mapAxis = (d: number) => {
+      const sign = Math.sign(d);
+      const mag = Math.max(0, Math.abs(d) - TOUCH_DEAD);
+      return sign * Math.min(1, mag / (TOUCH_MAX - TOUCH_DEAD));
+    };
+    // trim: +x = right = amollar (+1)
+    axisRef.current.trim = mapAxis(dx);
+    // steer: -y (drag up) = orzar (+1)
+    axisRef.current.steer = mapAxis(-dy);
+    setIndicator({
+      startX: startRef.current.x,
+      startY: startRef.current.y,
+      x: e.clientX,
+      y: e.clientY,
+    });
+  };
+
+  const onPointerUp = (e: React.PointerEvent) => {
+    if (e.pointerId !== activePointer.current) return;
+    reset();
+  };
 
   return (
-    <div
-      className="pointer-events-none absolute inset-x-0 bottom-0 flex md:hidden [@media(pointer:fine)_and_(min-width:768px)]:hidden items-end justify-between p-4 pb-6"
-      style={{ touchAction: "none" }}
-    >
-      {/* Sail trim — left */}
-      <div className="pointer-events-auto flex flex-col items-center gap-2">
-        <button
-          aria-label="Trim sail in"
-          className={`${btn} h-14 w-14 text-2xl`}
-          {...bind("ArrowLeft")}
-        >
-          ▲
-        </button>
-        <span className="rounded bg-foreground/40 px-2 py-0.5 text-[10px] uppercase tracking-wider text-background">
-          Sail
-        </span>
-        <button
-          aria-label="Ease sail out"
-          className={`${btn} h-14 w-14 text-2xl`}
-          {...bind("ArrowRight")}
-        >
-          ▼
-        </button>
-      </div>
-
-      {/* Steering — right */}
-      <div className="pointer-events-auto flex flex-col items-center gap-2">
-        <button
-          aria-label="Head up (toward wind)"
-          className={`${btn} h-16 w-16 text-2xl`}
-          {...bind("ArrowUp")}
-        >
-          ▲
-        </button>
-        <span className="rounded bg-foreground/40 px-2 py-0.5 text-[10px] uppercase tracking-wider text-background">
-          Steer
-        </span>
-        <button
-          aria-label="Bear away (with wind)"
-          className={`${btn} h-16 w-16 text-2xl`}
-          {...bind("ArrowDown")}
-        >
-          ▼
-        </button>
-      </div>
-    </div>
+    <>
+      <div
+        className="absolute inset-0 md:hidden"
+        style={{ touchAction: "none" }}
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={onPointerUp}
+        onPointerCancel={onPointerUp}
+      />
+      {indicator && (
+        <div className="pointer-events-none absolute inset-0 md:hidden">
+          {/* Origin ring */}
+          <div
+            className="absolute rounded-full border-2 border-foreground/40 bg-foreground/5"
+            style={{
+              left: indicator.startX - TOUCH_MAX,
+              top: indicator.startY - TOUCH_MAX,
+              width: TOUCH_MAX * 2,
+              height: TOUCH_MAX * 2,
+            }}
+          />
+          {/* Dead-zone ring */}
+          <div
+            className="absolute rounded-full border border-foreground/30"
+            style={{
+              left: indicator.startX - TOUCH_DEAD,
+              top: indicator.startY - TOUCH_DEAD,
+              width: TOUCH_DEAD * 2,
+              height: TOUCH_DEAD * 2,
+            }}
+          />
+          {/* Finger dot */}
+          <div
+            className="absolute rounded-full bg-foreground/70"
+            style={{
+              left: indicator.x - 10,
+              top: indicator.y - 10,
+              width: 20,
+              height: 20,
+            }}
+          />
+        </div>
+      )}
+    </>
   );
 }
 
