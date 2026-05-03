@@ -1330,13 +1330,13 @@ function drawWindField(
   // logic draws DOWNWARD streaks (toward +y) in a band along the top of the
   // canvas. We translate to screen center, rotate by (windDir - 90°), and
   // use a square coverage area large enough to fill the screen at any angle.
-  const lineCount = Math.round(6 + s.windStrength * 4); // gust → more lanes
-  const totalLanes = Math.max(4, lineCount);
+  const lineCount = Math.round(14 + s.windStrength * 6); // gust → more lanes
+  const totalLanes = Math.max(8, lineCount);
 
-  const lineWidth = 1.3;
-  const baseAlpha = Math.min(0.32, 0.08 + s.windStrength * 0.16);
+  const lineWidth = 1.0;
+  const baseAlpha = Math.min(0.18, 0.05 + s.windStrength * 0.1);
   const scrollSpeed = 100 + s.windStrength * 80; // px/sec, faster in gusts
-  const chevSpacing = Math.max(70, 140 - s.windStrength * 40);
+  const chevSpacing = Math.max(110, 180 - s.windStrength * 40);
 
   // Square covering the screen at any rotation.
   const coverage = Math.hypot(w, h) + 80;
@@ -1356,7 +1356,7 @@ function drawWindField(
     return x - Math.floor(x);
   };
 
-  const MAX_LANES = 22;
+  const MAX_LANES = 28;
   const spacing = coverage / (MAX_LANES + 1);
   const lanes: Array<{ x: number; fade: number }> = [];
   for (let i = 0; i < totalLanes; i++) {
@@ -1386,7 +1386,7 @@ function drawWindField(
       if (y1 <= y0) continue;
       const segAlpha = baseAlpha * fadeFor((y0 + y1) / 2) * lane.fade;
       if (segAlpha < 0.01) continue;
-      ctx.strokeStyle = `oklch(0.42 0.06 230 / ${segAlpha})`;
+      ctx.strokeStyle = `oklch(0.55 0.04 230 / ${segAlpha})`;
       ctx.beginPath();
       ctx.moveTo(lane.x, y0);
       ctx.lineTo(lane.x, y1);
@@ -1397,14 +1397,14 @@ function drawWindField(
   ctx.lineCap = "round";
   ctx.lineWidth = Math.max(1.2, lineWidth);
   const chevOffset = (s.windPhase * scrollSpeed) % chevSpacing;
-  const baseChevAlpha = Math.min(0.7, baseAlpha + 0.18);
+  const baseChevAlpha = Math.min(0.32, baseAlpha + 0.1);
   const wing = 4;
   const back = 5;
   for (const lane of lanes) {
     for (let y = yStart + chevOffset; y < yEnd; y += chevSpacing) {
       const fade = fadeFor(y) * lane.fade;
       if (fade <= 0.05) continue;
-      ctx.strokeStyle = `oklch(0.38 0.07 230 / ${baseChevAlpha * fade})`;
+      ctx.strokeStyle = `oklch(0.55 0.05 230 / ${baseChevAlpha * fade})`;
       ctx.beginPath();
       ctx.moveTo(lane.x - wing, y - back);
       ctx.lineTo(lane.x, y);
