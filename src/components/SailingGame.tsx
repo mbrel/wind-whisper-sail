@@ -1,6 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Slider } from "@/components/ui/slider";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { WindCompass } from "./WindCompass";
+
+type WindLevel = "light" | "medium" | "strong";
+const WIND_STRENGTH_BY_LEVEL: Record<WindLevel, number> = {
+  light: 0.85,
+  medium: 1.0,
+  strong: 1.15,
+};
 
 // ===== i18n: Spanish for es-* browsers, English otherwise. =====
 function detectLang(): "es" | "en" {
