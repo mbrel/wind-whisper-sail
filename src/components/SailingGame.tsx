@@ -816,20 +816,13 @@ export function SailingGame() {
                   </span>
                 </div>
                 <div className="flex items-center gap-3">
-                  <span className="w-28 shrink-0 text-[10px] font-medium uppercase tracking-wider text-foreground/55 sm:w-auto">
-                    {t.windDirection}
-                  </span>
-                  <Slider
-                    value={[windDirection]}
-                    onValueChange={(v) => setWindDirection(v[0])}
-                    min={0}
-                    max={359}
-                    step={1}
-                    className="flex-1 sm:w-32 sm:flex-none"
+                  <WindCompass
+                    value={windFromDirection}
+                    onChange={setWindFromDirection}
+                    label={t.windFrom}
+                    cardinalNames={t.cardinals}
+                    size={88}
                   />
-                  <span className="w-9 text-right font-mono text-xs tabular-nums text-foreground/80">
-                    {windDirection}°
-                  </span>
                 </div>
               </div>
             </div>
