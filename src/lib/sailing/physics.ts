@@ -73,6 +73,10 @@ export interface HeelInputs {
   sailAngle: number;
   windStrength: number;
   windDir?: number;
+  // Test seam: clamp the heel target to a specific value, bypassing the
+  // physics formula. Lets validation harnesses exercise the capsize state
+  // machine at heel levels that are unreachable from realistic sliders.
+  forceHeelTarget?: number;
 }
 
 export function simulateHeel(
