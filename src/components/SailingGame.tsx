@@ -1433,26 +1433,49 @@ function drawBoat(ctx: CanvasRenderingContext2D, s: GameState) {
   //   driven by `capsizeAnim` which has its own fast-tip / slow-right curve.
   //   A subtle bob keeps the fallen boat from looking frozen.
   const now = performance.now();
-  const HEEL_MAX_RAD = (55 * Math.PI) / 180;
+  const HEEL_MAX_RAD = (38 * Math.PI) / 180;     // top of normal/sub-critical band
+  const CRIT_EXTRA_RAD = (22 * Math.PI) / 180;   // extra tilt earned in critical band → 60° at HEEL_CAPSIZE
   const CAP_MAX_RAD = (95 * Math.PI) / 180;
-  const heelRad = s.heelSide * Math.min(1, s.heel) * HEEL_MAX_RAD;
+  // Urgency in the critical band (HEEL_CRITICAL..HEEL_CAPSIZE) → 0..1.
+  const crit = Math.max(
+    0,
+    Math.min(1, (s.heel - HEEL_CRITICAL) / (HEEL_CAPSIZE - HEEL_CRITICAL)),
+  );
+  // Sub-critical contribution: linear up to HEEL_CRITICAL.
+  const subHeel = Math.min(s.heel, HEEL_CRITICAL) / HEEL_CRITICAL; // 0..1
+  // Critical contribution: accelerating curve, only active in the danger band.
+  const heelRad = s.heelSide * (subHeel * HEEL_MAX_RAD + Math.pow(crit, 1.4) * CRIT_EXTRA_RAD);
   const capRad = s.heelSide * s.capsizeAnim * CAP_MAX_RAD;
   const bobRad = s.capsizeAnim * Math.sin(now / 420) * 0.05;
-  // Fade heel out as capsize takes over so we don't double-count rotation.
-  ctx.rotate(heelRad * (1 - s.capsizeAnim) + capRad + bobRad);
-  // Slight sag downward as the boat tips, for weight feel.
-  if (s.capsizeAnim > 0) ctx.translate(0, s.capsizeAnim * 2);
+  // Pre-capsize shudder: high-frequency jitter, crit² weighted so it stays
+  // invisible at moderate heel and feels alarming near capsize.
+  const shudder = !s.capsized
+    ? Math.sin(now / 35) * 0.025 * crit * crit + Math.sin(now / 17) * 0.015 * crit * crit
+    : 0;
+  ctx.rotate(heelRad * (1 - s.capsizeAnim) + capRad + bobRad + shudder);
+  // Sag: critical heel dips the rail toward water; capsize adds weight-feel sag.
+  const critSag = crit * 3.5;
+  if (s.capsizeAnim > 0 || crit > 0) ctx.translate(0, s.capsizeAnim * 2 + critSag);
 
-  // Hull
+  // Hull — tint shifts amber as we enter the critical band, then to capsized blue.
   ctx.beginPath();
   ctx.moveTo(28, 0);
   ctx.bezierCurveTo(22, -11, 0, -13, -18, -11);
   ctx.quadraticCurveTo(-26, 0, -18, 11);
   ctx.bezierCurveTo(0, 13, 22, 11, 28, 0);
   ctx.closePath();
-  ctx.fillStyle = s.capsizeAnim > 0.5 ? "oklch(0.78 0.02 240 / 0.85)" : "oklch(0.97 0.01 80)";
+  if (s.capsizeAnim > 0.5) {
+    ctx.fillStyle = "oklch(0.78 0.02 240 / 0.85)";
+  } else if (crit > 0) {
+    const L = 0.97 - crit * 0.08;
+    const C = 0.01 + crit * 0.13;
+    const H = 80 - crit * 30; // cream → amber
+    ctx.fillStyle = `oklch(${L.toFixed(3)} ${C.toFixed(3)} ${H.toFixed(1)})`;
+  } else {
+    ctx.fillStyle = "oklch(0.97 0.01 80)";
+  }
   ctx.fill();
-  ctx.strokeStyle = "oklch(0.35 0.05 240)";
+  ctx.strokeStyle = crit > 0.5 ? "oklch(0.45 0.15 30)" : "oklch(0.35 0.05 240)";
   ctx.lineWidth = 2.5;
   ctx.stroke();
 
