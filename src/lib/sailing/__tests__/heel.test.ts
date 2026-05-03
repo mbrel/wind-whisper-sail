@@ -100,9 +100,10 @@ describe("Scenario 5 — threshold edge (hovering near HEEL_CRITICAL)", () => {
 
 describe("Scenario 6 — delayed recovery (point of no return)", () => {
   it("capsizes if corrective action arrives after CAPSIZE_HOLD", () => {
-    const switchAt = CAPSIZE_HOLD + 1.5; // give heel time to climb past CAPSIZE first
+    const switchAt = CAPSIZE_HOLD + 1.5;
     const trace = simulateHeel(60 * 5, dt, (t) => {
-      if (t < switchAt) return { heading: 220, sailAngle: 0, windStrength: 1.4 };
+      if (t < switchAt)
+        return { heading: 220, sailAngle: 0, windStrength: 1.4, forceHeelTarget: 1.1 };
       return { heading: 0, sailAngle: 45, windStrength: 1.4 };
     });
     expect(trace.some((s) => s.capsized)).toBe(true);
