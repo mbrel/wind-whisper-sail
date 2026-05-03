@@ -629,6 +629,9 @@ function TouchSurface({
 
   const onPointerDown = (e: React.PointerEvent) => {
     if (e.pointerType === "mouse") return; // touch / pen only
+    // Only start a drag if the touch landed on the surface itself,
+    // not on a child UI element bubbling up (sliders, buttons, etc).
+    if (e.target !== e.currentTarget) return;
     if (activePointer.current !== null) return;
     e.preventDefault();
     (e.target as Element).setPointerCapture?.(e.pointerId);
