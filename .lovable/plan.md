@@ -1,43 +1,44 @@
 ## Goal
 
-Add a validation + testing layer around the existing heeling/capsize system without touching its mechanics. Two deliverables:
+Guarantee that `sailAngle` is **only** mutated by the player's "sheet in / ease out" input (ArrowLeft/Right or the trim touch axis). Heading changes, point of sail, and `optimalSail` must never write to `sailAngle`. `optimalSail` stays as a read-only reference used by speed and heel calculations.
 
-1. **Automated scenario tests** that lock in the documented behavior (stable baseline, over-trim capsize, recovery, gust spike, threshold edge, delayed recovery, smooth transitions, anti-exploit).
-2. **Optional in-app debug overlay** (toggle with `D`) that visualizes heel level, threshold zones, critical timer, and capsize state for manual validation.
+## Audit (current state of `src/components/SailingGame.tsx`)
 
-No changes to physics constants, control feel, wind model, sail rendering, or capsize behavior.
+`sailAngle` is currently written in only three places:
+
+1. **Line 122** — initial state: `sailAngle: OPTIMAL_SAIL`.
+2. **Line 420** — capsize auto-recovery: `s.sailAngle = OPTIMAL_SAIL`.
+3. **Line 432** — per-frame player input: `s.sailAngle = clamp(s.sailAngle + TRIM_RATE * dt * trimInput * ctrlScale)`.
+
+No code path ties `sailAngle` to `heading`, `windDir`, point of sail, or the computed `optimalSail`. The separation the user is asking for is mostly already true — but **line 420** silently re-centers the sail to `OPTIMAL_SAIL` after a capsize, which violates the "only user input changes sailAngle" rule. The initial value at line 122 is acceptable (it's the starting state, not a runtime mutation), but we'll keep it independent of any "optimal" calculation by using a plain neutral default.
+
+`optimalSail` is computed locally inside `computeSpeed` (line 183) and `computeHeelTarget` (line 237) and is never assigned back to `s.sailAngle`. It stays as-is — it's already reference-only.
 
 ## Changes
 
-### 1. Extract heel logic into a testable module — `src/lib/sailing/physics.ts`
-- Add `computeHeelTarget(heading, sailAngle, windStrength, windDir)` mirroring the function currently inlined in `SailingGame.tsx` (lines 226–258), plus the `HEEL_CRITICAL`, `HEEL_CAPSIZE`, `CAPSIZE_HOLD`, `CAPSIZE_RESET` constants and a small `simulateHeel(steps, dtPerStep, inputsFn)` helper that runs the same smoothing + critical-timer state machine used in the game loop. This keeps the loop in `SailingGame.tsx` as the single source of truth visually, while letting tests drive the same formula deterministically.
-- Update `SailingGame.tsx` to import `computeHeelTarget` and the constants from `physics.ts` instead of re-declaring them. Pure refactor, no behavior change.
+### `src/components/SailingGame.tsx`
 
-### 2. Tests — `src/lib/sailing/__tests__/heel.test.ts` (vitest)
-One `describe` block per scenario from the spec:
+1. **Remove the implicit trim reset on capsize recovery (line 420).**
+   Delete `s.sailAngle = OPTIMAL_SAIL;` from the capsize-recovery block. After righting, the boat keeps whatever trim the player had — they remain responsible for easing the sheet. (Capsize already zeros speed and heel, so this is safe; if the player held tight trim into a gust they'll feel the consequence again until they ease.)
 
-- **Stable baseline** — wind 1.0, beam reach (heading perpendicular to wind), sail at optimal: assert `heelTarget < 0.2` and `simulateHeel` never crosses `HEEL_CRITICAL` over 5 s.
-- **Over-trim close-hauled** — wind 1.4, close-hauled, sail = 0: assert heel monotonically rises, crosses `HEEL_CRITICAL` within ~1 s, then capsizes within `CAPSIZE_HOLD + ε`.
-- **Recovery** — start from scenario 2 state, then ease sail to optimal + bear away to beam reach: assert heel decays below `HEEL_CRITICAL` within 2 s and capsize never triggers.
-- **Gust** — wind ramps 1.0 → 1.4 over 0.4 s on close-hauled trimmed sail: assert heel spikes but stays below `HEEL_CAPSIZE` for at least `CAPSIZE_HOLD` (player has reaction window).
-- **Threshold edge** — hold inputs that produce `heelTarget ≈ HEEL_CRITICAL ± 0.02` for 3 s: assert no oscillation in critical-timer (stays near 0, no false capsize).
-- **Delayed recovery** — capsize-inducing inputs for `CAPSIZE_HOLD + 0.5 s` then ease: assert capsize fired (point of no return).
-- **Smooth transitions** — sweep heading 90° → 150° linearly over 4 s with steady trim: assert frame-to-frame `|Δheel| < 0.05` (no jumps).
-- **Anti-exploit** — alternate sail trim 0 ↔ 90 every 50 ms for 3 s: assert heel stays bounded (no NaN, no negative, capsizeTimer never resets mid-capsize).
+2. **Decouple the initial sail value from `OPTIMAL_SAIL` (line 122).**
+   Initialize with a neutral starting trim constant (e.g. a new `INITIAL_SAIL = 45` or simply the literal `45`) so future tweaks to `OPTIMAL_SAIL` semantics can't accidentally affect runtime sail behavior. Pure clarity change; same starting value.
 
-All tests run via `bunx vitest run`.
+3. **Add a code comment above the trim-input block** (around lines 402–406 / 432) stating: "sailAngle is mutated ONLY here, in response to player trim input. Heading changes, wind shifts, point-of-sail, and optimalSail must never write to s.sailAngle." This locks the contract for future edits.
 
-### 3. Optional debug overlay — `src/components/SailingGame.tsx`
-- Add `debug` boolean to `GameState` (default `false`). Toggle with `D` key (handled in existing `keydown` listener).
-- New `drawDebug(ctx, s)` called at the end of the canvas render when `s.debug` is true. Renders, top-left:
-  - Numeric heel (2 decimals), critical timer, capsize timer, capsized flag.
-  - A vertical bar 0..1.2 with green/yellow/red bands at `HEEL_CRITICAL` and `HEEL_CAPSIZE`, current heel as a marker.
-- Pure overlay; off by default; never shown to end users unless they press `D`.
+No other lines change. `computeSpeed`, `computeHeelTarget`, the heading/steering logic, the no-go auto bear-away, and all rendering remain untouched.
+
+### Tests
+
+No changes to `src/lib/sailing/physics.ts` or the existing scenario tests — they already drive `sailAngle` explicitly per step and don't rely on any auto-trim behavior.
 
 ## Out of scope
-- Wind/controls/no-go/compass/i18n/sail rendering: untouched.
-- No new UI buttons, no balance changes, no new dependencies (vitest is already available via `bunx vitest`).
+
+- Steering, no-go auto bear-away, wind model, heel/capsize physics, UI, sliders, controls layout.
+- `optimalSail` computation and its use in speed/heel formulas (already reference-only).
 
 ## Validation
-- `bunx vitest run` — all scenario tests pass.
-- Manual: press `D` in the preview, run through scenarios 1–8, confirm the overlay matches expected behavior.
+
+- Manual: capsize the boat with tight trim in strong wind; after recovery confirm the sail is still tight (not re-centered) and the boat heels again until the player eases.
+- Manual: sweep the heading slider through every point of sail with the trim untouched; confirm the sail visual angle does not move on its own.
+- `bunx vitest run` — existing heel scenarios still pass (they don't depend on the removed reset).
