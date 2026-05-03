@@ -752,32 +752,67 @@ export function SailingGame() {
     >
       <canvas ref={canvasRef} className="absolute inset-0" />
 
-      {/* Top HUD container. z-10 so sliders sit above the mobile TouchSurface. */}
+      {/* HUD: four corner zones. z-10 so controls sit above TouchSurface. */}
       {!finished && (
-        <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex flex-col gap-2 p-3 sm:block sm:p-0">
-          {/* Speed HUD */}
-          <div className="select-none rounded-xl bg-background/70 px-3 py-2 shadow-sm backdrop-blur-md sm:absolute sm:left-3 sm:top-3">
-            <div className="flex items-center gap-3 sm:block">
-              <div className="text-[10px] font-medium uppercase tracking-wider text-foreground/55">
+        <>
+          {/* Top-left: Wind strength control */}
+          <div
+            className="pointer-events-auto absolute left-3 top-3 z-10 select-none rounded-lg bg-background/45 px-2.5 py-1.5 ring-1 ring-foreground/5 backdrop-blur-md"
+            style={{ touchAction: "none" }}
+          >
+            <div className="flex items-center gap-2.5">
+              <span className="text-[10px] font-medium uppercase tracking-wider text-foreground/55">
+                {t.windStrength}
+              </span>
+              <Slider
+                value={[windIntensity]}
+                onValueChange={(v) => setWindIntensity(v[0])}
+                min={0}
+                max={100}
+                step={1}
+                className="w-28 sm:w-36"
+              />
+              <span className="w-6 text-right font-mono text-[11px] tabular-nums text-foreground/70">
+                {windIntensity}
+              </span>
+            </div>
+          </div>
+
+          {/* Top-right: Wind direction compass */}
+          <div
+            className="pointer-events-auto absolute right-3 top-3 z-10 select-none rounded-lg bg-background/45 px-2 py-1.5 ring-1 ring-foreground/5 backdrop-blur-md"
+            style={{ touchAction: "none" }}
+          >
+            <WindCompass
+              value={windFromDirection}
+              onChange={setWindFromDirection}
+              label={t.windFrom}
+              cardinalNames={t.cardinals}
+              size={84}
+            />
+          </div>
+
+          {/* Bottom-left: Speed (passive) */}
+          <div className="pointer-events-none absolute bottom-3 left-3 z-10 select-none rounded-lg bg-background/35 px-2.5 py-1.5 ring-1 ring-foreground/5 backdrop-blur-sm">
+            <div className="flex items-center gap-2">
+              <span className="text-[9px] font-medium uppercase tracking-wider text-foreground/45">
                 {t.speed}
-              </div>
-              <div className="flex items-baseline gap-1 sm:mt-0.5">
-                <span
-                  className="font-mono text-2xl font-semibold tabular-nums"
-                  style={{
-                    color:
-                      speedPct < 30
-                        ? "oklch(0.55 0.18 25)"
-                        : speedPct < 70
-                          ? "oklch(0.7 0.15 75)"
-                          : "oklch(0.55 0.15 150)",
-                  }}
-                >
-                  {speedPct}
-                </span>
-                <span className="text-xs text-foreground/55">%</span>
-              </div>
-              <div className="h-1 flex-1 overflow-hidden rounded-full bg-foreground/10 sm:mt-1.5 sm:w-32 sm:flex-none">
+              </span>
+              <span
+                className="font-mono text-sm font-semibold tabular-nums"
+                style={{
+                  color:
+                    speedPct < 30
+                      ? "oklch(0.55 0.18 25)"
+                      : speedPct < 70
+                        ? "oklch(0.7 0.15 75)"
+                        : "oklch(0.55 0.15 150)",
+                }}
+              >
+                {speedPct}
+                <span className="ml-0.5 text-[10px] font-normal text-foreground/45">%</span>
+              </span>
+              <div className="h-1 w-20 overflow-hidden rounded-full bg-foreground/10">
                 <div
                   className="h-full rounded-full transition-[width] duration-150"
                   style={{
@@ -793,45 +828,11 @@ export function SailingGame() {
               </div>
             </div>
           </div>
-
-          {/* Wind controls. Mobile: two separate cards with breathing room.
-              Desktop: merged centered panel like before. */}
-          <div className="pointer-events-auto flex flex-col gap-2 sm:contents" style={{ touchAction: "none" }}>
-            <div className="rounded-xl bg-background/70 px-4 py-3 shadow-sm backdrop-blur-md select-none sm:absolute sm:left-1/2 sm:top-3 sm:-translate-x-1/2 sm:py-2.5">
-              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:gap-5">
-                <div className="flex items-center gap-3">
-                  <span className="w-28 shrink-0 text-[10px] font-medium uppercase tracking-wider text-foreground/55 sm:w-auto">
-                    {t.windStrength}
-                  </span>
-                  <Slider
-                    value={[windIntensity]}
-                    onValueChange={(v) => setWindIntensity(v[0])}
-                    min={0}
-                    max={100}
-                    step={1}
-                    className="flex-1 sm:w-32 sm:flex-none"
-                  />
-                  <span className="w-7 text-right font-mono text-xs tabular-nums text-foreground/80">
-                    {windIntensity}
-                  </span>
-                </div>
-                <div className="flex items-center gap-3">
-                  <WindCompass
-                    value={windFromDirection}
-                    onChange={setWindFromDirection}
-                    label={t.windFrom}
-                    cardinalNames={t.cardinals}
-                    size={88}
-                  />
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
+        </>
       )}
 
       {/* Control legend — bottom-right. Same content on mobile and desktop. */}
-      <div className="pointer-events-none absolute bottom-3 right-3 z-10 select-none rounded-lg bg-background/60 px-2.5 py-1.5 font-mono text-[10px] leading-tight text-foreground/60 backdrop-blur-sm">
+      <div className="pointer-events-none absolute bottom-3 right-3 z-10 select-none rounded-lg bg-background/35 px-2.5 py-1.5 font-mono text-[10px] leading-tight text-foreground/55 ring-1 ring-foreground/5 backdrop-blur-sm">
         <div className="grid grid-cols-[auto_auto] gap-x-2 gap-y-0.5">
           <span className="text-right">↑</span><span>{t.headUp}</span>
           <span className="text-right">↓</span><span>{t.bearAway}</span>
@@ -1329,13 +1330,13 @@ function drawWindField(
   // logic draws DOWNWARD streaks (toward +y) in a band along the top of the
   // canvas. We translate to screen center, rotate by (windDir - 90°), and
   // use a square coverage area large enough to fill the screen at any angle.
-  const lineCount = Math.round(10 + s.windStrength * 6); // gust → more lanes
-  const totalLanes = Math.max(6, lineCount);
+  const lineCount = Math.round(6 + s.windStrength * 4); // gust → more lanes
+  const totalLanes = Math.max(4, lineCount);
 
   const lineWidth = 1.3;
-  const baseAlpha = Math.min(0.5, 0.15 + s.windStrength * 0.22);
+  const baseAlpha = Math.min(0.32, 0.08 + s.windStrength * 0.16);
   const scrollSpeed = 100 + s.windStrength * 80; // px/sec, faster in gusts
-  const chevSpacing = Math.max(50, 110 - s.windStrength * 40);
+  const chevSpacing = Math.max(70, 140 - s.windStrength * 40);
 
   // Square covering the screen at any rotation.
   const coverage = Math.hypot(w, h) + 80;
@@ -1396,7 +1397,7 @@ function drawWindField(
   ctx.lineCap = "round";
   ctx.lineWidth = Math.max(1.2, lineWidth);
   const chevOffset = (s.windPhase * scrollSpeed) % chevSpacing;
-  const baseChevAlpha = Math.min(0.9, baseAlpha + 0.3);
+  const baseChevAlpha = Math.min(0.7, baseAlpha + 0.18);
   const wing = 4;
   const back = 5;
   for (const lane of lanes) {
