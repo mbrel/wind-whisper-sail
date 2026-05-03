@@ -1,6 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Slider } from "@/components/ui/slider";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { WindCompass } from "./WindCompass";
+
+type WindLevel = "light" | "medium" | "strong";
+const WIND_STRENGTH_BY_LEVEL: Record<WindLevel, number> = {
+  light: 0.85,
+  medium: 1.0,
+  strong: 1.15,
+};
 
 // ===== i18n: Spanish for es-* browsers, English otherwise. =====
 function detectLang(): "es" | "en" {
@@ -21,6 +28,9 @@ const STRINGS = {
       string, string, string, string, string, string, string, string,
     ],
     headUp: "Head up",
+    windLight: "Light",
+    windMedium: "Medium",
+    windStrong: "Strong",
     bearAway: "Bear away",
     sheetIn: "Sheet in",
     easeOut: "Ease out",
@@ -42,6 +52,9 @@ const STRINGS = {
       string, string, string, string, string, string, string, string,
     ],
     headUp: "Orzar",
+    windLight: "Suave",
+    windMedium: "Medio",
+    windStrong: "Fuerte",
     bearAway: "Arribar",
     sheetIn: "Cazar vela",
     easeOut: "Amollar vela",
@@ -302,15 +315,15 @@ export function SailingGame() {
   const t = useMemo(() => STRINGS[detectLang()], []);
   const [needsFocus, setNeedsFocus] = useState(true);
   const [speedPct, setSpeedPct] = useState(0);
-  const [windIntensity, setWindIntensity] = useState(60);
+  const [windLevel, setWindLevel] = useState<WindLevel>("medium");
   // Wind FROM direction in compass degrees, clockwise from North (0 = N).
   // Default 0 (wind from N) maps to canvas TO=90° (blows downward), matching
   // the previous default.
   const [windFromDirection, setWindFromDirection] = useState(0);
   // Refs so the animation loop reads the latest values without resubscribing.
-  const windIntensityRef = useRef(windIntensity);
+  const windLevelRef = useRef(windLevel);
   const windFromDirectionRef = useRef(windFromDirection);
-  windIntensityRef.current = windIntensity;
+  windLevelRef.current = windLevel;
   windFromDirectionRef.current = windFromDirection;
 
   const resetGame = () => {
@@ -475,11 +488,10 @@ export function SailingGame() {
         // taken directly from the two sliders; there is no automatic drift,
         // no random shifts, no gusts/lulls. If the player doesn't move a
         // slider, the wind is exactly constant.
-        //   windIntensity (0–100): strength. 60 → 1.0; ranges 0.6–1.4.
+        //   windLevel: discrete Light/Medium/Strong → fixed windStrength.
         //   windFromDirection (0–360): compass FROM direction, degrees CW
         //     from North. Converted to canvas TOWARD: TO = (FROM + 90) mod 360.
-        const intensity01 = windIntensityRef.current / 100; // 0..1
-        s.windStrength = 0.6 + intensity01 * 0.8; // 0.6..1.4
+        s.windStrength = WIND_STRENGTH_BY_LEVEL[windLevelRef.current];
         s.windDir = ((windFromDirectionRef.current + 90) % 360 + 360) % 360;
 
         // VISUAL ONLY: scroll the wind streaks at a constant rate so a
@@ -764,17 +776,26 @@ export function SailingGame() {
               <span className="text-[10px] font-medium uppercase tracking-wider text-foreground/55">
                 {t.windStrength}
               </span>
-              <Slider
-                value={[windIntensity]}
-                onValueChange={(v) => setWindIntensity(v[0])}
-                min={0}
-                max={100}
-                step={1}
-                className="w-16 sm:w-36"
-              />
-              <span className="w-6 text-right font-mono text-[11px] tabular-nums text-foreground/70">
-                {windIntensity}
-              </span>
+              <ToggleGroup
+                type="single"
+                value={windLevel}
+                onValueChange={(v) => {
+                  if (v === "light" || v === "medium" || v === "strong") {
+                    setWindLevel(v);
+                  }
+                }}
+                className="gap-1"
+              >
+                <ToggleGroupItem value="light" className="h-7 px-2 text-[11px]">
+                  {t.windLight}
+                </ToggleGroupItem>
+                <ToggleGroupItem value="medium" className="h-7 px-2 text-[11px]">
+                  {t.windMedium}
+                </ToggleGroupItem>
+                <ToggleGroupItem value="strong" className="h-7 px-2 text-[11px]">
+                  {t.windStrong}
+                </ToggleGroupItem>
+              </ToggleGroup>
             </div>
           </div>
 
