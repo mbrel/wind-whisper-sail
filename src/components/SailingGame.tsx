@@ -424,15 +424,6 @@ export function SailingGame() {
     };
   }, []);
 
-  const pressKey = (key: string, down: boolean) => {
-    if (down) {
-      keysRef.current.add(key);
-      setNeedsFocus(false);
-    } else {
-      keysRef.current.delete(key);
-    }
-  };
-
   return (
     <div
       className="relative h-screen w-screen overflow-hidden bg-[oklch(0.92_0.04_220)]"
