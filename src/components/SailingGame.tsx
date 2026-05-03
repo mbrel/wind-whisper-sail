@@ -67,6 +67,12 @@ const MAX_SPEED_PXPS = 25;
 const FINISH_RADIUS = 36;
 const OPTIMAL_SAIL = 45; // for a beam reach with wind from abeam
 
+// Heel / capsize thresholds (heel is normalized 0..1+).
+const HEEL_CRITICAL = 0.7;   // sluggish controls, splashes
+const HEEL_CAPSIZE = 0.95;   // sustained → tip over
+const CAPSIZE_HOLD = 1.2;    // seconds above HEEL_CAPSIZE before capsizing
+const CAPSIZE_RESET = 3.0;   // seconds capsized before auto-recovery
+
 interface Waypoint {
   id: "A" | "B" | "C" | "D";
   x: number;
