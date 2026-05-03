@@ -326,6 +326,10 @@ export function SailingGame() {
         keysRef.current.add(e.key);
         setNeedsFocus(false);
       }
+      if (e.key === "d" || e.key === "D") {
+        const s = stateRef.current;
+        if (s) s.debug = !s.debug;
+      }
     };
     const onKeyUp = (e: KeyboardEvent) => {
       keysRef.current.delete(e.key);
