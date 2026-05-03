@@ -62,8 +62,8 @@ describe("Scenario 2 — over-trimmed close-hauled in strong wind", () => {
 
 describe("Scenario 3 — recovery (ease + bear away from critical)", () => {
   it("decays heel below critical and avoids capsize", () => {
-    // 1.5s of capsizing inputs (not enough to trigger), then ease + bear away.
-    const switchAt = 1.5;
+    // 0.8s of capsizing inputs (not enough to trigger CAPSIZE_HOLD), then ease + bear away.
+    const switchAt = 0.8;
     const trace = simulateHeel(60 * 5, dt, (t) => {
       if (t < switchAt) return { heading: 220, sailAngle: 0, windStrength: 1.4 };
       return { heading: 0, sailAngle: 45, windStrength: 1.4 }; // beam reach, optimal

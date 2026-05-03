@@ -1489,14 +1489,11 @@ function drawBoat(ctx: CanvasRenderingContext2D, s: GameState) {
   ctx.fill();
 
   // Sail — triangular fabric sail pivoting from the mast.
-  // CONSTRAINT: sail must always be on the leeward side. Wind blows toward
-  // world direction `windDir`. In LOCAL coords (canvas rotated by `heading`),
-  // the wind-toward vector is rotated by -heading. Its local-y component
-  // tells us which side of the boat's centerline is leeward.
-  const relRad = ((s.windDir - s.heading) * Math.PI) / 180;
-  const localWindY = Math.sin(relRad);
-  const side = localWindY >= 0 ? 1 : -1;
-
+  // Rendered on a fixed boat-local side at exactly `sailAngle`. The only
+  // thing that visually moves the sail is the player's trim input. Heading
+  // changes rotate the boat (and the attached sail) but never change the
+  // boom-vs-hull angle. This preserves cause-and-effect for the learner.
+  const side = 1; // local +y side, fixed
   const sailLen = 40;
   // Luffing: when in no-go, the sail flaps and deflates.
   const luffing = inNoGo(s.heading, s.windDir);
