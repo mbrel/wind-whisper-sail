@@ -770,7 +770,7 @@ export function SailingGame() {
                 min={0}
                 max={100}
                 step={1}
-                className="w-28 sm:w-36"
+                className="w-16 sm:w-36"
               />
               <span className="w-6 text-right font-mono text-[11px] tabular-nums text-foreground/70">
                 {windIntensity}
