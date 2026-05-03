@@ -1,41 +1,94 @@
-## Sharpen the critical-heel visual band
+## Tack-through-no-go support
 
-Goal: make the danger band between `HEEL_CRITICAL` (0.7) and `HEEL_CAPSIZE` (0.95) feel obviously dangerous, while keeping capsize a separate sudden state. No physics/threshold changes.
+Goal: let the player cross the wind in a single continuous, fast turn without getting stuck. No changes to general sailing physics — only when a tack is actively detected.
 
-All edits live in `src/components/SailingGame.tsx` `drawBoat` (around lines 1435–1457) and the existing splash spawn block (around 1547).
+All edits live in `src/components/SailingGame.tsx`. Physics in `src/lib/sailing/physics.ts` is untouched. Sail trim remains user-controlled.
 
-### 1. Tilt curve — split sub-critical vs critical
+### 1. Track tack state on `GameState`
 
-Today: heel rotation is a single linear ramp capped at 55°. Critical and sub-critical look the same.
+Add three fields to the `GameState` interface (around line 82) and initialize them at line 125:
 
-New:
-- **Sub-critical band** (`heel` 0..`HEEL_CRITICAL`) → linear up to 38°.
-- **Critical band** (`heel` `HEEL_CRITICAL`..`HEEL_CAPSIZE`) → adds an accelerating curve (`crit^1.4`) of up to +22° → ~60° at capsize threshold.
-- **Capsize** unchanged — separate `capsizeAnim` rotates to 95° via its own fast-tip curve.
+- `tackTimer: number` — seconds remaining in the active tack window (0 = no active tack).
+- `tackDir: -1 | 0 | 1` — sign of the heading rotation that started the tack (so we can detect oscillation/reversal).
+- `prevAWind: number` — last frame's `angleToWind`, used to detect "approaching head-to-wind".
 
-This creates a perceptual "shelf" — crossing into critical visibly leans the boat further than normal sailing ever does, but capsize is still a clean visual jump from ~60° to ~95°.
+### 2. Detect a tack starting
 
-### 2. `crit` urgency factor drives multiple cues
+In the per-frame update (just before the no-go bear-away block at ~line 468), compute `aWind` (already there) and:
 
-`crit = clamp01((heel - HEEL_CRITICAL) / (HEEL_CAPSIZE - HEEL_CRITICAL))` — 0 at the critical line, 1 right before capsize.
+- Tack is *eligible to start* when:
+  - `s.speed > TACK_MIN_SPEED` (e.g. 0.35 of normalized speed),
+  - `aWind > NOGO_THRESHOLD - 15` (within ~25° of the no-go wedge — boat is approaching the wind),
+  - `aWind > s.prevAWind` (still turning toward head-to-wind, not away),
+  - the player is actively steering (`Math.abs(steerInput) > 0.1`),
+  - `s.tackTimer <= 0` (not already tacking).
+- When eligible, set `s.tackTimer = TACK_WINDOW` (e.g. 1.2s) and `s.tackDir = Math.sign(turnSign * steerInput)`.
 
-Cues, all scaled by `crit` (or `crit²` so they stay subtle until you're really close):
-- **Shudder**: tiny high-frequency rotation jitter, `crit²` weighted. Invisible at 0.7 heel, alarming at 0.9.
-- **Hull tint**: lerp cream → warning amber (oklch hue 80→50, chroma 0.01→0.14). Hull stroke also shifts to deep red at `crit > 0.5`.
-- **Rail sag**: translate down up to ~3.5px so the rail visibly dips toward the water.
-- **Splashes**: spawn rate `dt * (6 + crit * 32)` instead of `dt * 6` — wall of spray as you approach capsize.
-- **Sail stress**: in the existing sail block, when `crit > 0` reduce `belly` (sail flattens under load) and add a tiny high-frequency `stressShimmer` to the sail shape.
+### 3. While tacking, relax no-go
 
-### 3. Capsize stays distinct
+Replace the existing no-go block:
 
-Untouched: `capsizeAnim` state machine, fast tip-over (0.35s), slow recovery (1.2s), 95° rotation, slack sail, drift. Because capsize is driven by a *separate* term added to the rotation (not a continuation of `heel`), the transition still snaps from ~60° to ~95° rather than smoothly continuing the critical-band curve.
+```text
+if (s.tackTimer > 0) {
+  s.tackTimer -= dt;
+  // Cancel the tack if the player reverses steering (oscillation guard)
+  // or if speed bleeds below a "fail" floor.
+  const reversed = Math.sign(turnSign * steerInput) === -s.tackDir;
+  if (reversed || s.speed < TACK_FAIL_SPEED) {
+    s.tackTimer = 0;
+  }
+} else if (!s.capsized && aWind > NOGO_THRESHOLD) {
+  // Original auto bear-away — unchanged.
+  const depth = Math.min(1, (aWind - NOGO_THRESHOLD) / 40);
+  s.heading -= turnSign * NOGO_BEAR_RATE * dt * depth;
+}
+```
+
+And in the speed pipeline (the `computeSpeed` no-go branch at line 216 returns a small negative drift). Since `computeSpeed` is pure, gate its no-go penalty at the call site instead: after computing `target` from `computeSpeed`, if `s.tackTimer > 0` and the result is the no-go drift value, replace it with a *coasting* target derived from the boat's current speed:
+
+```text
+let target = computeSpeed(...);
+if (s.tackTimer > 0 && target < 0) {
+  // Coast through the wind: decay from current speed, no negative drift.
+  target = Math.max(0.15, s.speed - dt * 0.4);
+}
+```
+
+This keeps all existing physics intact for non-tacking states.
+
+### 4. End the tack when through
+
+When `aWind` falls back below `NOGO_THRESHOLD - 5` (boat is clearly on the new tack), zero out `s.tackTimer` early so normal physics resume immediately. Otherwise the timer expires naturally after `TACK_WINDOW`.
+
+If the timer expires while still inside no-go, the boat falls back into the normal no-go regime: speed collapses, auto bear-away kicks back in. This is the realistic failed-tack outcome.
+
+Update `s.prevAWind = aWind` at the end of the block.
+
+### 5. Constants (top of file, near other tuning)
+
+```text
+const TACK_WINDOW = 1.2;        // seconds of no-go grace
+const TACK_MIN_SPEED = 0.35;    // normalized speed required to attempt
+const TACK_FAIL_SPEED = 0.12;   // drops below → tack fails mid-turn
+```
+
+### 6. Visual feedback
+
+The existing luffing sail rendering (around line 1527) already keys off being in no-go. Wrap that condition so it does *not* luff while `s.tackTimer > 0` — the sail visibly stays drawing through the turn, then snaps to luffing if the tack fails. No new art needed.
+
+Optionally fade the wake ring brighter while `tackTimer > 0` (line ~1414) by adding `+ (s.tackTimer > 0 ? 0.08 : 0)` to `ringAlpha`. This is a small reward cue for a clean tack.
+
+### 7. Sail trim untouched
+
+`s.sailAngle` remains mutated only at line 443 (player input). Confirmed by the existing INVARIANT comment. A poorly trimmed sail at the moment of tacking will still produce low speed via `computeSpeed`, which feeds into the `TACK_MIN_SPEED` / `TACK_FAIL_SPEED` checks — so bad trim naturally lowers tack success without any auto-trim.
 
 ### Validation
 
-- `bunx vitest run` (no physics changed, all 9 should still pass).
-- Manual: ramp wind to 100% sheeted-in close-hauled — boat should visibly enter a "stressed" state ~1s before capsize (amber tint, sag, shaking, more spray), then snap onto its side when capsize fires.
-- Manual: ease sail before capsize — visual stress should retreat smoothly back to normal.
+- `bunx vitest run` — physics tests untouched, all 9 should still pass.
+- Manual: from a beam reach with full speed, swing the rudder hard across the wind — boat should cross to the new tack in one motion, sail stays drawing.
+- Manual: from a slow start, attempt the same turn — boat should stall in no-go and the auto bear-away should resume.
+- Manual: start a tack, then reverse steering halfway — tack should cancel and normal no-go resumes.
 
 ### Files
 
-- `src/components/SailingGame.tsx` — `drawBoat` rotation/hull section (~1435–1457), splash spawn rate (~1547), sail belly/wobble (~1514–1520).
+- `src/components/SailingGame.tsx` — `GameState` interface + init, frame update around line 465–475, speed target assignment around line 540–544, sail luff render around line 1527.
