@@ -522,8 +522,8 @@ export function SailingGame() {
         </div>
       )}
 
-      {/* Subtle keyboard hints — desktop only; mobile already has on-screen buttons. */}
-      <div className="pointer-events-none absolute bottom-3 right-3 hidden select-none font-mono text-[10px] leading-tight text-foreground/40 md:block">
+      {/* Control legend — bottom-right. Same content on mobile and desktop. */}
+      <div className="pointer-events-none absolute bottom-3 right-3 select-none rounded-lg bg-background/60 px-2.5 py-1.5 font-mono text-[10px] leading-tight text-foreground/60 backdrop-blur-sm">
         <div className="grid grid-cols-[auto_auto] gap-x-2 gap-y-0.5">
           <span className="text-right">↑</span><span>Orzar</span>
           <span className="text-right">↓</span><span>Arribar</span>
@@ -532,12 +532,16 @@ export function SailingGame() {
         </div>
       </div>
 
-      <TouchControls onPress={pressKey} />
-
+      <TouchSurface
+        axisRef={axisRef}
+        setIndicator={setTouchIndicator}
+        indicator={touchIndicator}
+        onActivity={() => setNeedsFocus(false)}
+      />
 
       {needsFocus && !finished && (
-        <div className="pointer-events-none absolute bottom-4 left-1/2 -translate-x-1/2 rounded-full bg-foreground/70 px-3 py-1 text-xs text-background">
-          Use arrows or on-screen controls
+        <div className="pointer-events-none absolute bottom-16 left-1/2 -translate-x-1/2 rounded-full bg-foreground/70 px-3 py-1 text-xs text-background">
+          Arrows or drag anywhere
         </div>
       )}
 
