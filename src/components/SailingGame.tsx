@@ -776,17 +776,26 @@ export function SailingGame() {
               <span className="text-[10px] font-medium uppercase tracking-wider text-foreground/55">
                 {t.windStrength}
               </span>
-              <Slider
-                value={[windIntensity]}
-                onValueChange={(v) => setWindIntensity(v[0])}
-                min={0}
-                max={100}
-                step={1}
-                className="w-16 sm:w-36"
-              />
-              <span className="w-6 text-right font-mono text-[11px] tabular-nums text-foreground/70">
-                {windIntensity}
-              </span>
+              <ToggleGroup
+                type="single"
+                value={windLevel}
+                onValueChange={(v) => {
+                  if (v === "light" || v === "medium" || v === "strong") {
+                    setWindLevel(v);
+                  }
+                }}
+                className="gap-1"
+              >
+                <ToggleGroupItem value="light" className="h-7 px-2 text-[11px]">
+                  {t.windLight}
+                </ToggleGroupItem>
+                <ToggleGroupItem value="medium" className="h-7 px-2 text-[11px]">
+                  {t.windMedium}
+                </ToggleGroupItem>
+                <ToggleGroupItem value="strong" className="h-7 px-2 text-[11px]">
+                  {t.windStrong}
+                </ToggleGroupItem>
+              </ToggleGroup>
             </div>
           </div>
 
