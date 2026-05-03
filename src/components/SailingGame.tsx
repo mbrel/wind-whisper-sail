@@ -85,9 +85,9 @@ const NOGO_THRESHOLD = 140; // deg; angleToWind above this = no-go zone
 const NOGO_BEAR_RATE = 18; // deg/sec; auto bear-away while in no-go
 // Tacking: short grace window where the boat can cross head-to-wind without
 // being penalised, provided it's moving fast and the player keeps turning.
-const TACK_WINDOW = 1.2;     // seconds of no-go grace
-const TACK_MIN_SPEED = 0.35; // normalized speed required to start a tack
-const TACK_FAIL_SPEED = 0.12; // mid-tack speed floor; below this the tack stalls
+const TACK_WINDOW = 1.6;     // seconds of no-go grace
+const TACK_MIN_SPEED = 0.2;  // normalized speed required to start a tack
+const TACK_FAIL_SPEED = 0.05; // mid-tack speed floor; below this the tack stalls
 const TRIM_RATE = 60; // deg/sec
 const MAX_SAIL = 85;
 const MAX_SPEED_PXPS = 25;
@@ -516,7 +516,7 @@ export function SailingGame() {
           s.tackTimer <= 0 &&
           !s.capsized &&
           s.speed > TACK_MIN_SPEED &&
-          aWind > NOGO_THRESHOLD - 15 &&
+          aWind > NOGO_THRESHOLD - 30 &&
           aWind > s.prevAWind &&
           Math.abs(steerInput) > 0.1
         ) {
@@ -1603,7 +1603,10 @@ function drawBoat(ctx: CanvasRenderingContext2D, s: GameState) {
   // thing that visually moves the sail is the player's trim input. Heading
   // changes rotate the boat (and the attached sail) but never change the
   // boom-vs-hull angle. This preserves cause-and-effect for the learner.
-  const side = 1; // local +y side, fixed
+  // Sail flips to the leeward side (away from where the wind blows from) so
+  // a tack visually swings the boom across the boat. The boom-vs-hull *angle*
+  // (sailAngle) is still 100% player-controlled — only the side switches.
+  const side = s.heelSide || 1;
   const sailLen = 40;
   // Luffing: when in no-go, the sail flaps and deflates.
   // Luffing is suppressed during a tack — sail keeps drawing through the turn.
