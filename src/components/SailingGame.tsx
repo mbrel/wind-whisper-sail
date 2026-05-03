@@ -45,6 +45,8 @@ const STRINGS = {
 // - Optimal sail angle for a beam reach ≈ 45°.
 
 const TURN_RATE = 60; // deg/sec
+const NOGO_THRESHOLD = 140; // deg; angleToWind above this = no-go zone
+const NOGO_BEAR_RATE = 18; // deg/sec; auto bear-away while in no-go
 const TRIM_RATE = 60; // deg/sec
 const MAX_SAIL = 85;
 const MAX_SPEED_PXPS = 25;
