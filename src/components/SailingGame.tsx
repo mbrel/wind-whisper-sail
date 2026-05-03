@@ -144,6 +144,12 @@ export function SailingGame() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const stateRef = useRef<GameState | null>(null);
   const keysRef = useRef<Set<string>>(new Set());
+  // Continuous touch axes (-1..1). steer: +1 = orzar (toward wind), -1 = arribar.
+  // trim: +1 = amollar (ease out), -1 = cazar (sheet in).
+  const axisRef = useRef<{ steer: number; trim: number }>({ steer: 0, trim: 0 });
+  const [touchIndicator, setTouchIndicator] = useState<
+    { startX: number; startY: number; x: number; y: number } | null
+  >(null);
   const [finished, setFinished] = useState(false);
   const [needsFocus, setNeedsFocus] = useState(true);
   const [speedPct, setSpeedPct] = useState(0);
