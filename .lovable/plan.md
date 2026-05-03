@@ -1,16 +1,29 @@
-## Wind lines: fill the space, less prominent
+## Fix: ArrowUp (orzar) stalls at head-to-wind
 
-In `src/components/SailingGame.tsx`, `drawWindField`:
+**Root cause:** `turnSign` (line 436) is recomputed every frame from the cross-product of the boat heading and the wind-from vector. As the bow crosses through head-to-wind during a tack, that cross-product flips sign, so ArrowUp instantly reverses the rotation direction and pushes the bow back to where it came from. Net effect: the boat seems to lock pointing into the wind, even though the player is still pressing ArrowUp.
 
-- `lineCount`: `6 + windStrength*4` → `14 + windStrength*6`
-- `totalLanes` floor: 4 → 8
-- `MAX_LANES`: 22 → 28
-- `lineWidth`: 1.3 → 1.0
-- `baseAlpha` cap: 0.32 → 0.18 (formula `0.05 + windStrength*0.10`)
-- `baseChevAlpha` cap: 0.7 → 0.32 (`baseAlpha + 0.10`)
-- `chevSpacing`: `max(70, 140 - …)` → `max(110, 180 - …)`
-- Streak color lightened: `oklch(0.42 0.06 230)` → `oklch(0.55 0.04 230)`; chevron `oklch(0.38 0.07 230)` → `oklch(0.55 0.05 230)`
+The tack-grace logic already records the committed rotation direction in `s.tackDir`, but the actual `s.heading +=` uses the live `turnSign`, so the lock has no effect on rotation.
 
-Result: streaks cover the full rotated coverage area at higher density, but with thinner, paler strokes and sparser chevrons so they read as background atmosphere instead of competing with the boat.
+### Fix in `src/components/SailingGame.tsx`
 
-No changes to physics, HUD, or controls.
+While a tack is in progress (`s.tackTimer > 0` and `s.tackDir !== 0`), use the locked direction instead of the live cross-product:
+
+- Line 482 — replace
+  ```ts
+  s.heading += turnSign * TURN_RATE * dt * steerInput * ctrlScale;
+  ```
+  with
+  ```ts
+  const effTurnSign =
+    s.tackTimer > 0 && s.tackDir !== 0 ? s.tackDir : turnSign;
+  s.heading += effTurnSign * TURN_RATE * dt * steerInput * ctrlScale;
+  ```
+- Line 490 — use `effTurnSign` for the rudder visual too, so the tiller doesn't flip mid-tack.
+
+### Why this is safe
+
+- Outside the tack window, behavior is unchanged (`effTurnSign === turnSign`).
+- The existing tack window (1.6s, opens when aWind > ~110° and player turns) only commits when the player is actively orzar/arribar, so this can't hijack steering against the player.
+- Player can still cancel by reversing input — the existing `reversed` check clears `tackTimer`/`tackDir`.
+
+No physics, no sail-trim, no other control changes.
