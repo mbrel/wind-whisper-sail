@@ -543,8 +543,14 @@ export function SailingGame() {
         if (s.capsized) target = 0;
         s.speed += (target - s.speed) * Math.min(1, dt * 5);
 
-        // Splashes: spawn occasionally while heeled past critical.
-        if (!s.capsized && s.heel > HEEL_CRITICAL && Math.random() < dt * 6) {
+        // Splashes: spawn rate ramps hard inside the critical band so the
+        // boat looks like it's plowing rail-down as capsize approaches.
+        const critUrgency = Math.max(
+          0,
+          Math.min(1, (s.heel - HEEL_CRITICAL) / (HEEL_CAPSIZE - HEEL_CRITICAL)),
+        );
+        const splashRate = s.heel > HEEL_CRITICAL ? 6 + critUrgency * 32 : 0;
+        if (!s.capsized && splashRate > 0 && Math.random() < dt * splashRate) {
           const railRad = (s.heading * Math.PI) / 180 + s.heelSide * Math.PI / 2;
           s.splashes.push({
             x: s.boat.x + Math.cos(railRad) * 14,
