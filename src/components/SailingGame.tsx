@@ -573,19 +573,19 @@ export function SailingGame() {
 
       {needsFocus && !finished && (
         <div className="pointer-events-none absolute bottom-16 left-1/2 -translate-x-1/2 rounded-full bg-foreground/70 px-3 py-1 text-xs text-background">
-          Arrows or drag anywhere
+          {t.needsFocus}
         </div>
       )}
 
       {finished && (
         <div className="absolute inset-0 flex items-center justify-center bg-background/50 backdrop-blur-sm">
           <div className="rounded-2xl bg-background p-8 shadow-xl">
-            <h2 className="mb-4 text-xl font-semibold">Circuit complete!</h2>
+            <h2 className="mb-4 text-xl font-semibold">{t.finished}</h2>
             <button
               onClick={resetGame}
               className="rounded-lg bg-primary px-6 py-2 text-sm font-medium text-primary-foreground transition hover:opacity-90"
             >
-              Sail again
+              {t.sailAgain}
             </button>
           </div>
         </div>
