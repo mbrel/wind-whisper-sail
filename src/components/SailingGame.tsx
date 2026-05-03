@@ -22,6 +22,11 @@ const STRINGS = {
     needsFocus: "Use arrows or drag anywhere",
     finished: "Circuit complete!",
     sailAgain: "Sail again",
+    zoneDown: "Run",
+    zoneBroad: "Broad reach",
+    zoneBeam: "Beam reach",
+    zoneClose: "Close-hauled",
+    zoneNoGo: "No-go",
   },
   es: {
     speed: "Velocidad",
@@ -34,8 +39,17 @@ const STRINGS = {
     needsFocus: "Usa las flechas o arrastra el dedo",
     finished: "¡Circuito completado!",
     sailAgain: "Navegar otra vez",
+    zoneDown: "Empopada",
+    zoneBroad: "Largo",
+    zoneBeam: "Través",
+    zoneClose: "Ceñida",
+    zoneNoGo: "No-go",
   },
 } as const;
+
+// Module-level cached translations so canvas draw fns can read them.
+const LANG = detectLang();
+const T = STRINGS[LANG];
 
 
 // World setup:
@@ -868,19 +882,19 @@ function drawCompass(ctx: CanvasRenderingContext2D, s: GameState) {
     label: string;
     mid: number;
   }> = [
-    // Empopada — 60° wide, centered on wind-toward direction (downwind)
-    { key: "down", label: "Empopada", start: BOTTOM - D(30), end: BOTTOM + D(30), mid: BOTTOM },
-    // Largo — 40° wide on each side (30°–70°)
-    { key: "broad", label: "Largo", start: BOTTOM - D(70), end: BOTTOM - D(30), mid: BOTTOM - D(50) },
-    { key: "broad", label: "Largo", start: BOTTOM + D(30), end: BOTTOM + D(70), mid: BOTTOM + D(50) },
-    // Través — 40° wide on each side (70°–110°)
-    { key: "beam", label: "Través", start: BOTTOM - D(110), end: BOTTOM - D(70), mid: BOTTOM - D(90) },
-    { key: "beam", label: "Través", start: BOTTOM + D(70), end: BOTTOM + D(110), mid: BOTTOM + D(90) },
-    // Ceñida — 40° wide on each side (110°–150°)
-    { key: "close", label: "Ceñida", start: BOTTOM - D(150), end: BOTTOM - D(110), mid: BOTTOM - D(130) },
-    { key: "close", label: "Ceñida", start: BOTTOM + D(110), end: BOTTOM + D(150), mid: BOTTOM + D(130) },
+    // Run / empopada — 60° wide, centered on wind-toward direction (downwind)
+    { key: "down", label: T.zoneDown, start: BOTTOM - D(30), end: BOTTOM + D(30), mid: BOTTOM },
+    // Broad reach / largo — 40° wide on each side (30°–70°)
+    { key: "broad", label: T.zoneBroad, start: BOTTOM - D(70), end: BOTTOM - D(30), mid: BOTTOM - D(50) },
+    { key: "broad", label: T.zoneBroad, start: BOTTOM + D(30), end: BOTTOM + D(70), mid: BOTTOM + D(50) },
+    // Beam reach / través — 40° wide on each side (70°–110°)
+    { key: "beam", label: T.zoneBeam, start: BOTTOM - D(110), end: BOTTOM - D(70), mid: BOTTOM - D(90) },
+    { key: "beam", label: T.zoneBeam, start: BOTTOM + D(70), end: BOTTOM + D(110), mid: BOTTOM + D(90) },
+    // Close-hauled / ceñida — 40° wide on each side (110°–150°)
+    { key: "close", label: T.zoneClose, start: BOTTOM - D(150), end: BOTTOM - D(110), mid: BOTTOM - D(130) },
+    { key: "close", label: T.zoneClose, start: BOTTOM + D(110), end: BOTTOM + D(150), mid: BOTTOM + D(130) },
     // No-go — 60° wide, centered opposite wind-toward (150°–180°)
-    { key: "nogo", label: "No-go", start: TOP - D(30), end: TOP + D(30), mid: TOP },
+    { key: "nogo", label: T.zoneNoGo, start: TOP - D(30), end: TOP + D(30), mid: TOP },
   ];
 
   // Fill wedges (active one rendered a touch stronger).
