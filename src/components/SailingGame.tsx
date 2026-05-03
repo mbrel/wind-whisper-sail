@@ -263,26 +263,26 @@ export function SailingGame() {
         // the bow toward the wind-from vector regardless of orientation.
         const turnSign = cross >= 0 ? 1 : -1;
 
-        if (keysRef.current.has("ArrowUp")) {
-          // Toward wind: rotate toward the wind-from direction.
-          s.heading += turnSign * TURN_RATE * dt;
-        }
-        if (keysRef.current.has("ArrowDown")) {
-          // Away from wind: opposite rotation.
-          s.heading -= turnSign * TURN_RATE * dt;
-        }
-        if (keysRef.current.has("ArrowLeft")) {
-          s.sailAngle = Math.max(0, s.sailAngle - TRIM_RATE * dt);
-        }
-        if (keysRef.current.has("ArrowRight")) {
-          s.sailAngle = Math.min(MAX_SAIL, s.sailAngle + TRIM_RATE * dt);
-        }
+        // Combine keyboard (digital) and touch axes (analog -1..1).
+        const ax = axisRef.current;
+        let steerInput = 0; // +1 orzar, -1 arribar
+        if (keysRef.current.has("ArrowUp")) steerInput += 1;
+        if (keysRef.current.has("ArrowDown")) steerInput -= 1;
+        steerInput += ax.steer;
+        steerInput = Math.max(-1, Math.min(1, steerInput));
+
+        let trimInput = 0; // +1 amollar (ease), -1 cazar (sheet in)
+        if (keysRef.current.has("ArrowRight")) trimInput += 1;
+        if (keysRef.current.has("ArrowLeft")) trimInput -= 1;
+        trimInput += ax.trim;
+        trimInput = Math.max(-1, Math.min(1, trimInput));
+
+        s.heading += turnSign * TURN_RATE * dt * steerInput;
+        s.sailAngle = Math.max(0, Math.min(MAX_SAIL, s.sailAngle + TRIM_RATE * dt * trimInput));
 
         // Rudder visual: tilts based on which way we're actually rotating,
         // so the tiller flips correctly after a tack.
-        let rudderTarget = 0;
-        if (keysRef.current.has("ArrowUp")) rudderTarget = -15 * turnSign;
-        if (keysRef.current.has("ArrowDown")) rudderTarget = 15 * turnSign;
+        const rudderTarget = -15 * turnSign * steerInput;
         s.rudderAngle += (rudderTarget - s.rudderAngle) * Math.min(1, dt * 8);
 
         // Wind — STRICTLY player-controlled. Direction and strength are
