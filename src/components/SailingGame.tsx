@@ -1,5 +1,42 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Slider } from "@/components/ui/slider";
+
+// ===== i18n: Spanish for es-* browsers, English otherwise. =====
+function detectLang(): "es" | "en" {
+  if (typeof navigator === "undefined") return "en";
+  const langs = (navigator.languages?.length
+    ? navigator.languages
+    : [navigator.language || "en"]) as readonly string[];
+  return langs.some((l) => l.toLowerCase().startsWith("es")) ? "es" : "en";
+}
+
+const STRINGS = {
+  en: {
+    speed: "Speed",
+    windStrength: "Wind strength",
+    windDirection: "Wind direction",
+    headUp: "Head up",
+    bearAway: "Bear away",
+    sheetIn: "Sheet in",
+    easeOut: "Ease out",
+    needsFocus: "Use arrows or drag anywhere",
+    finished: "Circuit complete!",
+    sailAgain: "Sail again",
+  },
+  es: {
+    speed: "Velocidad",
+    windStrength: "Fuerza del viento",
+    windDirection: "Dirección del viento",
+    headUp: "Orzar",
+    bearAway: "Arribar",
+    sheetIn: "Cazar vela",
+    easeOut: "Amollar vela",
+    needsFocus: "Usa las flechas o arrastra el dedo",
+    finished: "¡Circuito completado!",
+    sailAgain: "Navegar otra vez",
+  },
+} as const;
+
 
 // World setup:
 // - Wind blows downward (from top to bottom). Wind direction = +y (90° in canvas coords).
