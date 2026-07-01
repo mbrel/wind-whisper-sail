@@ -345,6 +345,7 @@ export function SailingGame() {
   const [lang, setLang] = useState<"en" | "es">("en");
   useEffect(() => {
     const detected = detectLang();
+    setModuleLang(detected);
     if (detected !== "en") setLang(detected);
   }, []);
   const t = STRINGS[lang];
