@@ -876,7 +876,7 @@ export function SailingGame() {
                 {speedPct}
                 <span className="ml-0.5 text-[10px] font-normal text-foreground/45">%</span>
               </span>
-              <div className="h-1 w-20 overflow-hidden rounded-full bg-foreground/10">
+              <div className="hidden h-1 w-20 overflow-hidden rounded-full bg-foreground/10 sm:block">
                 <div
                   className="h-full rounded-full transition-[width] duration-150"
                   style={{
