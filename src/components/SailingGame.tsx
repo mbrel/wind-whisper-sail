@@ -723,16 +723,25 @@ export function SailingGame() {
           const nLen = Math.hypot(nx, ny) || 1;
           nx /= nLen; ny /= nLen;
 
-          // Reflect current velocity direction across the inward normal.
+          // Reflect current velocity direction across the inward normal —
+          // used only to detect that we're moving INTO the wall.
           const hRad = (s.heading * Math.PI) / 180;
           const vx = Math.cos(hRad), vy = Math.sin(hRad);
           const dot = vx * nx + vy * ny;
-          // Only reflect if moving INTO the wall (dot < 0).
+          // Only redirect if moving INTO the wall (dot < 0).
           if (dot < 0) {
-            const rx = vx - 2 * dot * nx;
-            const ry = vy - 2 * dot * ny;
-            const targetDeg = (Math.atan2(ry, rx) * 180) / Math.PI;
-            // Smoothly turn toward the reflected heading. Stronger pull the
+            // Aim at a beam reach (a través) instead of a pure reflection so
+            // an unattended bounce never lands head-to-wind. There are two
+            // beam reaches (windDir ± 90°); pick the one whose heading vector
+            // points most inward.
+            const beamA = s.windDir - 90;
+            const beamB = s.windDir + 90;
+            const aRad = (beamA * Math.PI) / 180;
+            const bRad = (beamB * Math.PI) / 180;
+            const aDot = Math.cos(aRad) * nx + Math.sin(aRad) * ny;
+            const bDot = Math.cos(bRad) * nx + Math.sin(bRad) * ny;
+            const targetDeg = aDot >= bDot ? beamA : beamB;
+            // Smoothly turn toward the beam-reach heading. Stronger pull the
             // deeper we are in the band.
             let diff = ((targetDeg - s.heading + 540) % 360) - 180;
             const turn = diff * Math.min(1, dt * (1.5 + pen * 4));
@@ -746,6 +755,7 @@ export function SailingGame() {
               s.ripples.push({ x: s.boat.x, y: s.boat.y, t: 0 });
             }
           }
+
         }
 
         // Position correction: keep boat just inside the play area without

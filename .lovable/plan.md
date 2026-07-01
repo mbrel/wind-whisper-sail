@@ -1,41 +1,26 @@
-# Fix: SSR/client language hydration mismatch
+## Goal
 
-## What's failing
+When the boat softly bounces off a boundary, aim its new heading at a **beam reach (a través)** rather than the pure mirror reflection. Beam reach is the most forgiving point of sail and prevents the boat from stalling head-to-wind after an unattended bounce.
 
-`SailingGame.tsx` picks its UI language from a browser-only source (e.g. `navigator.language` / `localStorage`) during initial render. On the server that resolves to English ("Wind strength"); on the client it resolves to Spanish ("Fuerza del viento"). React sees the mismatch during hydration and throws.
+## Behavior
 
-## Fix
+- Idle drift into a wall → boat curves out on a beam reach and keeps moving.
+- User still steering → unchanged; user input dominates the smooth turn.
+- If a beam reach would send the boat back into the same wall, pick the other beam reach (there are always two: wind ±90°).
+- No teleport, no snap: still an eased turn, same cooldown / speed penalty / ripple.
 
-Render English on the first paint (matching SSR), then swap to the detected language after mount. One-frame flash, zero hydration errors.
+## Technical changes (single file: `src/components/SailingGame.tsx`, bounce block ~lines 719–749)
 
-### Changes in `src/components/SailingGame.tsx`
+Replace the "reflect heading across inward normal" target with a **beam-reach target chosen by inward normal**:
 
-1. Locate the language state / detection. Replace any eager `navigator.language` (or `localStorage`) read with a static default that matches the server:
-   ```ts
-   const [lang, setLang] = useState<"en" | "es">("en");
-   ```
-2. Move detection into a mount effect so it only runs on the client, after hydration:
-   ```ts
-   useEffect(() => {
-     const stored = typeof localStorage !== "undefined"
-       ? (localStorage.getItem("lang") as "en" | "es" | null)
-       : null;
-     const detected =
-       stored ??
-       (typeof navigator !== "undefined" && navigator.language?.toLowerCase().startsWith("es")
-         ? "es"
-         : "en");
-     if (detected !== "en") setLang(detected);
-   }, []);
-   ```
-3. Leave the `t = translations[lang]` lookup and all JSX label bindings untouched — they'll re-render with Spanish strings on the tick after hydration.
+1. Compute the two beam-reach headings from `windDir`: `beamA = windDir - 90`, `beamB = windDir + 90` (world-space, boat pointing perpendicular to wind).
+2. Convert each to a unit vector; score each by `dot(beamVec, inwardNormal)` — higher = more inward.
+3. Pick the beam-reach heading with the highest inward dot as `targetDeg`. This guarantees the boat exits the edge band and lands on a través.
+4. Keep the existing eased turn (`diff * min(1, dt * (1.5 + pen * 4))`), cooldown, `-15%` speed penalty, and ripple exactly as they are.
+5. Only apply this when `dot(velocity, inwardNormal) < 0` (moving into wall), same guard as today.
 
-### Verification
+## Verification
 
-- Reload the page: no "Hydration failed" error in the console.
-- Spanish-locale browser: labels briefly show English, then swap to Spanish within one frame.
-- English-locale browser: labels stay English throughout.
-
-### Files touched
-
-- `src/components/SailingGame.tsx` — locale state initializer + mount effect.
+- Sail toward each of the four walls with hands off the keys: boat should curve out onto a beam reach every time, keep moving, never stall head-to-wind.
+- With wind blowing down (windDir = 90): bouncing off the bottom wall should redirect to heading 0 or 180 (both beam reaches); the one whose vector points upward wins.
+- Existing heel / capsize tests untouched — no physics constants changed.
