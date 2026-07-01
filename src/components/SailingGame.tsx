@@ -334,7 +334,14 @@ export function SailingGame() {
     { startX: number; startY: number; x: number; y: number } | null
   >(null);
   const [finished, setFinished] = useState(false);
-  const t = useMemo(() => STRINGS[detectLang()], []);
+  // Start with English to match SSR, then swap to detected locale after
+  // mount so hydration doesn't fail on Spanish-locale browsers.
+  const [lang, setLang] = useState<"en" | "es">("en");
+  useEffect(() => {
+    const detected = detectLang();
+    if (detected !== "en") setLang(detected);
+  }, []);
+  const t = STRINGS[lang];
   const [needsFocus, setNeedsFocus] = useState(true);
   const [speedPct, setSpeedPct] = useState(0);
   const [windLevel, setWindLevel] = useState<WindLevel>("medium");
