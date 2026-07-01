@@ -27,7 +27,7 @@ const STRINGS = {
     cardinals: ["N", "NE", "E", "SE", "S", "SW", "W", "NW"] as [
       string, string, string, string, string, string, string, string,
     ],
-    headUp: "Head up",
+    headUp: "Turn to wind",
     windLight: "Light",
     windMedium: "Medium",
     windStrong: "Strong",
@@ -35,13 +35,15 @@ const STRINGS = {
     sheetIn: "Sheet in",
     easeOut: "Ease out",
     needsFocus: "Use arrows or drag anywhere",
-    finished: "Circuit complete!",
+    finished: "Leg complete!",
+    sailAgainHint: "This will reset the course and start a new run.",
     sailAgain: "Sail again",
     zoneDown: "Run",
     zoneBroad: "Broad reach",
     zoneBeam: "Beam reach",
     zoneClose: "Close-hauled",
-    zoneNoGo: "No-go",
+    zoneNoGo: "No-go zone",
+    noGoHint: "No-go: can't sail directly into wind",
   },
   es: {
     speed: "Velocidad",
@@ -59,13 +61,15 @@ const STRINGS = {
     sheetIn: "Cazar vela",
     easeOut: "Amollar vela",
     needsFocus: "Usa las flechas o arrastra el dedo",
-    finished: "¡Circuito completado!",
+    finished: "¡Tramo completado!",
+    sailAgainHint: "Esto reiniciará el recorrido y comenzará una nueva vuelta.",
     sailAgain: "Navegar otra vez",
     zoneDown: "Empopada",
     zoneBroad: "Largo",
     zoneBeam: "Través",
     zoneClose: "Ceñida",
-    zoneNoGo: "No-go",
+    zoneNoGo: "Contra viento",
+    noGoHint: "Contra viento: no se puede navegar directo al viento",
   },
 } as const;
 
@@ -79,6 +83,13 @@ const T = STRINGS[LANG];
 // - Boat starts facing right (0°), already on a beam reach.
 // - Point B is to the right of point A on the same horizontal line.
 // - Optimal sail angle for a beam reach ≈ 45°.
+
+// Speed colour zones (% of max speed)
+const SPEED_LOW = 30;   // below this → red
+const SPEED_HIGH = 70;  // above this → green
+const SPEED_COLOR_LOW  = "oklch(0.55 0.18 25)";
+const SPEED_COLOR_MID  = "oklch(0.7 0.15 75)";
+const SPEED_COLOR_HIGH = "oklch(0.55 0.15 150)";
 
 const TURN_RATE = 60; // deg/sec
 const NOGO_THRESHOLD = 140; // deg; angleToWind above this = no-go zone
@@ -841,11 +852,11 @@ export function SailingGame() {
                 className="font-mono text-sm font-semibold tabular-nums"
                 style={{
                   color:
-                    speedPct < 30
-                      ? "oklch(0.55 0.18 25)"
-                      : speedPct < 70
-                        ? "oklch(0.7 0.15 75)"
-                        : "oklch(0.55 0.15 150)",
+                    speedPct < SPEED_LOW
+                      ? SPEED_COLOR_LOW
+                      : speedPct < SPEED_HIGH
+                        ? SPEED_COLOR_MID
+                        : SPEED_COLOR_HIGH,
                 }}
               >
                 {speedPct}
@@ -857,11 +868,11 @@ export function SailingGame() {
                   style={{
                     width: `${speedPct}%`,
                     backgroundColor:
-                      speedPct < 30
-                        ? "oklch(0.55 0.18 25)"
-                        : speedPct < 70
-                          ? "oklch(0.7 0.15 75)"
-                          : "oklch(0.55 0.15 150)",
+                      speedPct < SPEED_LOW
+                        ? SPEED_COLOR_LOW
+                        : speedPct < SPEED_HIGH
+                          ? SPEED_COLOR_MID
+                          : SPEED_COLOR_HIGH,
                   }}
                 />
               </div>
@@ -877,6 +888,9 @@ export function SailingGame() {
           <span className="text-right">↓</span><span>{t.bearAway}</span>
           <span className="text-right">←</span><span>{t.sheetIn}</span>
           <span className="text-right">→</span><span>{t.easeOut}</span>
+        </div>
+        <div className="mt-1.5 border-t border-foreground/10 pt-1.5 text-foreground/40">
+          {t.noGoHint}
         </div>
       </div>
 
@@ -896,7 +910,8 @@ export function SailingGame() {
       {finished && (
         <div className="absolute inset-0 flex items-center justify-center bg-background/50 backdrop-blur-sm">
           <div className="rounded-2xl bg-background p-8 shadow-xl">
-            <h2 className="mb-4 text-xl font-semibold">{t.finished}</h2>
+            <h2 className="mb-2 text-xl font-semibold">{t.finished}</h2>
+            <p className="mb-6 text-sm text-foreground/50">{t.sailAgainHint}</p>
             <button
               onClick={resetGame}
               className="rounded-lg bg-primary px-6 py-2 text-sm font-medium text-primary-foreground transition hover:opacity-90"
