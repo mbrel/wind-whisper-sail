@@ -74,8 +74,14 @@ const STRINGS = {
 } as const;
 
 // Module-level cached translations so canvas draw fns can read them.
-const LANG = detectLang();
-const T = STRINGS[LANG];
+// Default to English (matches SSR); updated on the client after mount.
+let LANG: "en" | "es" = "en";
+type Strings = (typeof STRINGS)["en"] | (typeof STRINGS)["es"];
+let T: Strings = STRINGS[LANG];
+function setModuleLang(l: "en" | "es") {
+  LANG = l;
+  T = STRINGS[l];
+}
 
 
 // World setup:
@@ -334,7 +340,15 @@ export function SailingGame() {
     { startX: number; startY: number; x: number; y: number } | null
   >(null);
   const [finished, setFinished] = useState(false);
-  const t = useMemo(() => STRINGS[detectLang()], []);
+  // Start with English to match SSR, then swap to detected locale after
+  // mount so hydration doesn't fail on Spanish-locale browsers.
+  const [lang, setLang] = useState<"en" | "es">("en");
+  useEffect(() => {
+    const detected = detectLang();
+    setModuleLang(detected);
+    if (detected !== "en") setLang(detected);
+  }, []);
+  const t = STRINGS[lang];
   const [needsFocus, setNeedsFocus] = useState(true);
   const [speedPct, setSpeedPct] = useState(0);
   const [windLevel, setWindLevel] = useState<WindLevel>("medium");
