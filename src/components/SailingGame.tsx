@@ -74,8 +74,13 @@ const STRINGS = {
 } as const;
 
 // Module-level cached translations so canvas draw fns can read them.
-const LANG = detectLang();
-const T = STRINGS[LANG];
+// Default to English (matches SSR); updated on the client after mount.
+let LANG: "en" | "es" = "en";
+let T = STRINGS[LANG];
+function setModuleLang(l: "en" | "es") {
+  LANG = l;
+  T = STRINGS[l];
+}
 
 
 // World setup:
