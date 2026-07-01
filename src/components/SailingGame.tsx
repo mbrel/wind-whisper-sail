@@ -76,7 +76,8 @@ const STRINGS = {
 // Module-level cached translations so canvas draw fns can read them.
 // Default to English (matches SSR); updated on the client after mount.
 let LANG: "en" | "es" = "en";
-let T: (typeof STRINGS)["en"] = STRINGS[LANG];
+type Strings = (typeof STRINGS)["en"] | (typeof STRINGS)["es"];
+let T: Strings = STRINGS[LANG];
 function setModuleLang(l: "en" | "es") {
   LANG = l;
   T = STRINGS[l];
