@@ -876,7 +876,7 @@ export function SailingGame() {
                 {speedPct}
                 <span className="ml-0.5 text-[10px] font-normal text-foreground/45">%</span>
               </span>
-              <div className="h-1 w-20 overflow-hidden rounded-full bg-foreground/10">
+              <div className="hidden h-1 w-20 overflow-hidden rounded-full bg-foreground/10 sm:block">
                 <div
                   className="h-full rounded-full transition-[width] duration-150"
                   style={{
@@ -896,14 +896,14 @@ export function SailingGame() {
       )}
 
       {/* Control legend — bottom-right. Same content on mobile and desktop. */}
-      <div className="pointer-events-none absolute bottom-3 right-3 z-10 select-none rounded-lg bg-background/35 px-2.5 py-1.5 font-mono text-[10px] leading-tight text-foreground/55 ring-1 ring-foreground/5 backdrop-blur-sm">
-        <div className="grid grid-cols-[auto_auto] gap-x-2 gap-y-0.5">
-          <span className="text-right">↑</span><span>{t.headUp}</span>
-          <span className="text-right">↓</span><span>{t.bearAway}</span>
-          <span className="text-right">←</span><span>{t.sheetIn}</span>
-          <span className="text-right">→</span><span>{t.easeOut}</span>
+      <div className="pointer-events-none absolute bottom-3 right-3 z-10 max-w-[55vw] select-none rounded-lg bg-background/35 px-2 py-1 font-mono text-[9px] leading-tight text-foreground/55 ring-1 ring-foreground/5 backdrop-blur-sm sm:max-w-none sm:px-2.5 sm:py-1.5 sm:text-[10px]">
+        <div className="grid grid-cols-[auto_auto] gap-x-1.5 gap-y-0.5 sm:gap-x-2">
+          <span className="text-right">↑</span><span className="truncate">{t.headUp}</span>
+          <span className="text-right">↓</span><span className="truncate">{t.bearAway}</span>
+          <span className="text-right">←</span><span className="truncate">{t.sheetIn}</span>
+          <span className="text-right">→</span><span className="truncate">{t.easeOut}</span>
         </div>
-        <div className="mt-1.5 border-t border-foreground/10 pt-1.5 text-foreground/40">
+        <div className="mt-1 hidden border-t border-foreground/10 pt-1 text-foreground/40 sm:mt-1.5 sm:block sm:pt-1.5">
           {t.noGoHint}
         </div>
       </div>
