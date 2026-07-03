@@ -1,6 +1,5 @@
 import { Outlet, Link, createRootRoute, HeadContent, Scripts } from "@tanstack/react-router";
 import { useEffect } from "react";
-import posthog from "posthog-js";
 
 import appCss from "../styles.css?url";
 
@@ -71,14 +70,16 @@ function RootShell({ children }: { children: React.ReactNode }) {
 
 function RootComponent() {
   useEffect(() => {
-    posthog.init("phc_zykwgNktQvAZHkSzR49nwYNjXikAYLmu9wh95gUv7pc5", {
-      api_host: "https://us.i.posthog.com",
-      person_profiles: "always",
-      capture_pageview: true,
-      capture_pageleave: true,
-      autocapture: true,
-      enable_heatmaps: true,
-      capture_performance: { web_vitals: true },
+    import("posthog-js").then(({ default: posthog }) => {
+      posthog.init("phc_zykwgNktQvAZHkSzR49nwYNjXikAYLmu9wh95gUv7pc5", {
+        api_host: "https://us.i.posthog.com",
+        person_profiles: "always",
+        capture_pageview: true,
+        capture_pageleave: true,
+        autocapture: true,
+        enable_heatmaps: true,
+        capture_performance: { web_vitals: true },
+      });
     });
   }, []);
 
