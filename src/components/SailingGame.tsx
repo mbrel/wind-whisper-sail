@@ -11,11 +11,14 @@ const WIND_STRENGTH_BY_LEVEL: Record<WindLevel, number> = {
 
 // ===== i18n: Spanish for es-* browsers, English otherwise. =====
 function detectLang(): "es" | "en" {
+  // URL param takes priority (?lang=en or ?lang=es)
+  const param = new URLSearchParams(window.location.search).get("lang");
+  if (param === "es") return "es";
+  if (param === "en") return "en";
+  // Use only the primary browser language, not the full list
   if (typeof navigator === "undefined") return "en";
-  const langs = (navigator.languages?.length
-    ? navigator.languages
-    : [navigator.language || "en"]) as readonly string[];
-  return langs.some((l) => l.toLowerCase().startsWith("es")) ? "es" : "en";
+  const primary = (navigator.languages?.[0] ?? navigator.language ?? "en").toLowerCase();
+  return primary.startsWith("es") ? "es" : "en";
 }
 
 const STRINGS = {
