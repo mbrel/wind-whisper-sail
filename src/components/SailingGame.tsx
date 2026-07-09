@@ -532,6 +532,9 @@ export function SailingGame() {
     { startX: number; startY: number; x: number; y: number } | null
   >(null);
   const [finished, setFinished] = useState(false);
+  const [summary, setSummary] = useState<
+    { avg: number; legs: number[] } | null
+  >(null);
   // Start with English to match SSR, then swap to detected locale after
   // mount so hydration doesn't fail on Spanish-locale browsers.
   const [lang, setLang] = useState<"en" | "es">("en");
