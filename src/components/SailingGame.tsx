@@ -236,12 +236,22 @@ function isSailableBearing(
   return angleToWind(bearingDeg(fromX, fromY, toX, toY), windDir) <= NOGO_THRESHOLD - 10;
 }
 
+// Fingerprint of the last-generated itinerary (rounded x,y of B/C/D). Used
+// as a permanent rule so every new itinerary — initial mount, "Sail again"
+// reset, or post-finish continuation — differs from the previous one.
+type ItinerarySig = string;
+let lastItinerarySig: ItinerarySig | null = null;
+function sigOf(points: Array<{ x: number; y: number }>): ItinerarySig {
+  return points.slice(1).map((p) => `${Math.round(p.x / 8)},${Math.round(p.y / 8)}`).join("|");
+}
+
 // Generate a 4-waypoint itinerary starting at (startX, startY). Each next
 // point is sampled inside the padded play area subject to:
 //   - direct bearing from the previous point is sailable (not straight upwind)
 //   - minimum leg length (visually distinct legs)
 // Falls back to relaxing the sailable constraint after ~30 attempts (rare;
-// the player can always tack).
+// the player can always tack). Retries the whole itinerary a few times if
+// the result matches the previous itinerary's fingerprint.
 function generateItinerary(
   width: number,
   height: number,
@@ -253,56 +263,63 @@ function generateItinerary(
   const insets = getPlayInsets(width, height);
   const start = clampToPlayArea(startX, startY, insets);
   const ids: Array<"A" | "B" | "C" | "D"> = ["A", "B", "C", "D"];
-  const points: Array<{ x: number; y: number }> = [start];
 
   const innerW = Math.max(1, insets.right - insets.left);
   const innerH = Math.max(1, insets.bottom - insets.top);
   const minLegDist = Math.min(innerW, innerH) * 0.3;
   const avoidRadius = Math.min(innerW, innerH) * 0.15;
 
-  for (let i = 1; i < ids.length; i++) {
-    const prev = points[i - 1];
-    let chosen: { x: number; y: number } | null = null;
-    for (let attempt = 0; attempt < 30; attempt++) {
-      const cand = {
-        x: insets.left + Math.random() * innerW,
-        y: insets.top + Math.random() * innerH,
-      };
-      const dPrev = Math.hypot(cand.x - prev.x, cand.y - prev.y);
-      if (dPrev < minLegDist) continue;
-      if (i === 1 && avoidPoint) {
-        const dAvoid = Math.hypot(cand.x - avoidPoint.x, cand.y - avoidPoint.y);
-        if (dAvoid < avoidRadius) continue;
-      }
-      if (!isSailableBearing(prev.x, prev.y, cand.x, cand.y, windDir)) continue;
-      chosen = cand;
-      break;
-    }
-    if (!chosen) {
-      // Fallback: relax sailable constraint but keep min distance.
+  const buildOnce = (): Array<{ x: number; y: number }> => {
+    const points: Array<{ x: number; y: number }> = [start];
+    for (let i = 1; i < ids.length; i++) {
+      const prev = points[i - 1];
+      let chosen: { x: number; y: number } | null = null;
       for (let attempt = 0; attempt < 30; attempt++) {
         const cand = {
           x: insets.left + Math.random() * innerW,
           y: insets.top + Math.random() * innerH,
         };
-        if (Math.hypot(cand.x - prev.x, cand.y - prev.y) >= minLegDist) {
-          chosen = cand;
-          break;
+        const dPrev = Math.hypot(cand.x - prev.x, cand.y - prev.y);
+        if (dPrev < minLegDist) continue;
+        if (i === 1 && avoidPoint) {
+          const dAvoid = Math.hypot(cand.x - avoidPoint.x, cand.y - avoidPoint.y);
+          if (dAvoid < avoidRadius) continue;
+        }
+        if (!isSailableBearing(prev.x, prev.y, cand.x, cand.y, windDir)) continue;
+        chosen = cand;
+        break;
+      }
+      if (!chosen) {
+        for (let attempt = 0; attempt < 30; attempt++) {
+          const cand = {
+            x: insets.left + Math.random() * innerW,
+            y: insets.top + Math.random() * innerH,
+          };
+          if (Math.hypot(cand.x - prev.x, cand.y - prev.y) >= minLegDist) {
+            chosen = cand;
+            break;
+          }
         }
       }
+      if (!chosen) {
+        chosen = {
+          x: prev.x < (insets.left + insets.right) / 2 ? insets.right : insets.left,
+          y: prev.y < (insets.top + insets.bottom) / 2 ? insets.bottom : insets.top,
+        };
+      }
+      points.push(chosen);
     }
-    if (!chosen) {
-      // Absolute fallback: opposite corner of the inner rect.
-      chosen = {
-        x: prev.x < (insets.left + insets.right) / 2 ? insets.right : insets.left,
-        y: prev.y < (insets.top + insets.bottom) / 2 ? insets.bottom : insets.top,
-      };
-    }
-    points.push(chosen);
-  }
+    return points;
+  };
 
+  let points = buildOnce();
+  for (let reroll = 0; reroll < 5 && lastItinerarySig !== null && sigOf(points) === lastItinerarySig; reroll++) {
+    points = buildOnce();
+  }
+  lastItinerarySig = sigOf(points);
   return points.map((p, i) => ({ id: ids[i], x: p.x, y: p.y }));
 }
+
 
 function createInitialState(width: number, height: number): GameState {
   const insets = getPlayInsets(width, height);

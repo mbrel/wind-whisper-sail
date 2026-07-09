@@ -1,50 +1,35 @@
 
-## Feature
+All work stays in `src/components/SailingGame.tsx`.
 
-When the boat reaches D and the "Leg complete!" toast appears, briefly celebrate, then **seamlessly generate a new randomized itinerary starting from the boat's current position** and let the player keep sailing. The "Sail again" button remains as an explicit full reset.
+## 1. Randomize itinerary on every start / reset
 
-## Permanent rule (applies to every itinerary)
+Today `createInitialState` returns a hard-coded zig-zag (mobile) or fixed diagonal (desktop), so every "Sail again" gives the same course. Only the post-finish auto-continue randomizes.
 
-Whenever a new itinerary is created — initial state, "Sail again" reset, and the new post-finish continuation — the boat must **begin on a valid sailing course, never in the no-go zone**, and every leg's direct bearing must be sailable.
+Changes:
 
-Concretely:
-- Boat heading is snapped so `angleToWind(heading, windDir) ≤ NOGO_THRESHOLD - 10` (~130°). If the current heading is inside the no-go arc, it snaps to the nearer of the two beam reaches (`windDir ± 90°`) — same picker used by the edge-bounce logic.
-- Each consecutive waypoint pair is placed so the bearing from the previous point to the next is sailable (same threshold). The player can still choose to tack, but the "as the crow flies" line is never deliberately upwind.
+- **Reuse `generateItinerary` for the initial state.** In `createInitialState`, pick a random valid starting waypoint A inside `getPlayInsets(width, height)` (biased toward one edge of the padded rectangle so the first leg has room), then call `generateItinerary(width, height, A.x, A.y, windDir)` to produce B/C/D. The boat spawns at A.
+- **Snap the initial heading** so it points from A toward B and is guaranteed sailable: derive `heading = ensureSailableHeading(bearingDeg(A, B), windDir)`. This preserves the permanent no-go-zone rule and makes the first leg immediately sail-able without the player fighting the wind.
+- **"Different from previous" as a permanent rule.** Track the last itinerary's waypoint fingerprint (rounded x,y of B/C/D) in a module-level `lastItinerarySig` variable. `generateItinerary` accepts an optional `avoidSig` and, when the produced itinerary matches, re-rolls up to ~5 times before accepting. On accept, it updates `lastItinerarySig`. This covers all three entry points: initial mount, `resetGame` ("Sail again"), and the post-finish auto-continue — every new itinerary is different from the one before it.
+- **Mobile safety.** `getPlayInsets` already keeps waypoints clear of the WIND-FROM card and the 60px bounce band; nothing changes there. `generateItinerary`'s min-leg-distance stays at ~30% of the shorter inner dimension so waypoints remain distinct and reachable on 390×732.
+- **resetGame** stays a one-liner (`stateRef.current = createInitialState(...)`) — the randomness lives in `createInitialState` now, so "Sail again" naturally produces a new course.
 
-## Implementation (in `src/components/SailingGame.tsx` only)
+## 2. Fix mobile edge-lock steering trap
 
-1. **Extract play-area insets.** Pull the mobile/desktop inset math out of `createInitialState` into `getPlayInsets(width, height) → { left, right, top, bottom }` so initial and generated itineraries share the same padded rectangle (mobile keeps the asymmetric top-inset that already clears the WIND FROM card).
+Root cause (lines 627–665 and 893–963): the boundary block computes `bouncePen` from a 60 px edge band, then sets `bounceLock = bouncePen > 0.5 || s.bounceCooldown > 0` and zeros out `steerInput` / `trimInput` whenever locked. On a 390 px-wide phone the left+right edge bands cover ~120 px of ~390 px, so a boat that drifts anywhere near an edge loses steering, gets auto-turned to a canned beam/broad candidate, and — because `bounceCooldown = 0.7s` fires even at light penetration — stays locked for another 0.7 s after the nudge. If the next waypoint is behind the boat, the player literally cannot turn back.
 
-2. **Helper: `ensureSailableHeading(heading, windDir): number`.** If `angleToWind` is in the no-go zone, return the nearest of `windDir ± 90°`; otherwise return `heading` unchanged.
+Changes:
 
-3. **Helper: `isSailableBearing(fromX, fromY, toX, toY, windDir): boolean`.** Wraps `angleToWind(bearingDeg, windDir) ≤ NOGO_THRESHOLD - 10`.
-
-4. **Helper: `generateItinerary(width, height, startX, startY, windDir): Waypoint[]`.** Returns four waypoints labelled A, B, C, D where A sits at `(startX, startY)`. For each subsequent point:
-   - Sample a random point inside the padded rectangle.
-   - Accept if `isSailableBearing(prev → candidate)` holds AND distance from the previous point is ≥ ~30% of the shorter inner dimension (keeps legs visually distinct).
-   - Retry up to ~30 attempts; on final fallback, drop the sailable constraint (rare, and the player can tack).
-   Ensure the generated path differs visibly from the previous one by also requiring the next point isn't within a small radius of the just-completed final point.
-
-5. **Wire post-finish continuation into the game loop.** When `s.currentTarget >= s.waypoints.length`:
-   - Keep the existing `s.finished = true; setFinished(true)` (toast still shows).
-   - Schedule a single `window.setTimeout` (~1.6 s):
-     - Regenerate `s.waypoints = generateItinerary(w, h, s.boat.x, s.boat.y, s.windDir)`.
-     - `s.heading = ensureSailableHeading(s.heading, s.windDir)`.
-     - `s.currentTarget = 1`, `s.finished = false`; clear `wake / ripples / splashes / bounceCooldown / tackTimer / criticalTimer`; leave `sailAngle` and `windDir` alone (player owns them).
-     - `setFinished(false)`.
-   - Store the timeout ID in a ref and clear it on unmount and inside `resetGame` so manual reset and auto-continue never race.
-
-6. **Apply the invariant everywhere.** Call `ensureSailableHeading` inside `createInitialState` and `resetGame` too, so any future entry point that creates waypoints/heading inherits the rule.
-
-7. **Success overlay copy.** Keep the existing "Leg complete!" string; no wording change needed since the toast now really does mark the end of a leg. The "Sail again" button remains an explicit full reset to a fresh initial state.
-
-## Files touched
-
-- `src/components/SailingGame.tsx` only. No new components, no backend, no test changes required (existing `heel.test.ts` is unaffected).
+- **Only lock input during an actual wall contact, not while approaching one.** Replace the `bouncePen > 0.5` gate with a much stricter condition: lock only if `bouncePen > 0.9 && dot < 0` (i.e. we're right at the wall AND moving into it). Below that, the player keeps full steering and trim. The bounce "steering assist" (turn toward the best sailable inward heading) still runs whenever `pen > 0 && dot < 0`, but as an additive nudge that blends with, rather than overrides, player input.
+- **Blend steering, don't replace it.** In the current code the auto-turn (`s.heading += turn`) is applied on top of the player's steer input in the same frame, which is fine — but only after we stop zeroing `steerInput`. The player's steer keeps working; the assist just adds an inward bias proportional to `pen`.
+- **Shorten and gate the cooldown.** Drop `bounceCooldown` from `0.7 s` to `0.25 s`, and only trigger the -15% speed penalty + cooldown when the boat is actually moving into the wall (`dot < -0.2`) — brushing the edge tangentially no longer counts as a bounce. The cooldown now suppresses only repeat speed penalties, never player input.
+- **Bounce target always sailable and inward.** The candidate list already picks from `windDir ± 90°` (beam) and `windDir ± 135°` (broad) — all outside the no-go zone. Add a hard filter: discard any candidate whose inward projection `d` is `≤ 0`, so the assist can never steer the boat parallel-to or into the wall. If somehow every candidate fails (shouldn't happen with 4 spread 90° apart), fall back to `ensureSailableHeading(bearingInward, windDir)` where `bearingInward` = angle of the inward normal.
+- **Never allow the assist to leave the boat in the no-go zone.** After computing the assist turn, run `s.heading = ensureSailableHeading(s.heading, s.windDir)` — cheap and guarantees the boat can't start a bounce and end up head-to-wind.
+- **Trim is never locked by the edge.** Remove the `trimInput = 0` line from the bounce branch entirely — sail trim has nothing to do with the wall.
 
 ## Verification
 
-- Play a full run on mobile (390×732) and desktop; confirm a new randomized itinerary appears ~1.6 s after reaching D, starting from the boat's current position, and the boat continues sailing without stalling.
-- Rotate wind so the boat's heading would land inside the no-go arc at finish; confirm the heading is snapped to a beam reach before the new itinerary begins.
-- Confirm the "Sail again" button still fully resets to the initial layout and no leftover timer fires.
-- Repeat 3+ finishes in a row; each generated path should visibly differ from the previous one.
+- Mobile 390×732: hit "Sail again" 5 times in a row — each course visibly different, A always sits below the WIND FROM card, all waypoints inside the padded rect, boat starts already on a sailable heading (heading arrow within the green zone of the compass).
+- Mobile: sail straight into the left edge with wind from N — bounce triggers, boat turns inward on a beam reach, player retains control the whole time and can immediately steer downward toward the next waypoint. Repeat with right/top/bottom edges.
+- Mobile: park the boat sailing along the left edge tangentially — no speed penalty, no input lock, no repeated bounces.
+- Desktop: no regressions to the current feel; itinerary randomizes but still spans the play area.
+- Existing `heel.test.ts` still passes (physics untouched).
