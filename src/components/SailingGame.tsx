@@ -1300,28 +1300,123 @@ export function SailingGame() {
               );
             })()}
 
-            <div className="mb-5 space-y-1.5 border-t border-foreground/10 pt-3">
-              {(["A", "B", "C", "D"] as const).slice(0, -1).map((from, i) => {
-                const to = (["A", "B", "C", "D"] as const)[i + 1];
-                const v = Math.round(summary?.legs?.[i] ?? 0);
-                return (
-                  <div
-                    key={from}
-                    className="flex items-center justify-between text-sm text-foreground/60"
+            {(() => {
+              const wps = stateRef.current.waypoints;
+              if (!wps || wps.length < 2) return null;
+              const VW = 200, VH = 130, PAD = 22;
+              const xs = wps.map((w) => w.x);
+              const ys = wps.map((w) => w.y);
+              const minX = Math.min(...xs), maxX = Math.max(...xs);
+              const minY = Math.min(...ys), maxY = Math.max(...ys);
+              const rw = Math.max(1, maxX - minX);
+              const rh = Math.max(1, maxY - minY);
+              const scale = Math.min((VW - PAD * 2) / rw, (VH - PAD * 2) / rh);
+              const ox = (VW - rw * scale) / 2 - minX * scale;
+              const oy = (VH - rh * scale) / 2 - minY * scale;
+              const pts = wps.map((w) => ({
+                x: w.x * scale + ox,
+                y: w.y * scale + oy,
+                id: w.id,
+              }));
+              return (
+                <div className="mb-5 border-t border-foreground/10 pt-4">
+                  <svg
+                    viewBox={`0 0 ${VW} ${VH}`}
+                    className="h-auto w-full"
+                    role="img"
+                    aria-label="Completed route"
                   >
-                    <span className="font-mono tracking-wider">
-                      {from} → {to}
-                    </span>
-                    <span className="font-mono tabular-nums">
-                      {v}
-                      <span className="ml-0.5 text-[10px] text-foreground/40">
-                        %
-                      </span>
-                    </span>
-                  </div>
-                );
-              })}
-            </div>
+                    {pts.slice(0, -1).map((p, i) => {
+                      const q = pts[i + 1];
+                      return (
+                        <line
+                          key={`seg-${i}`}
+                          x1={p.x}
+                          y1={p.y}
+                          x2={q.x}
+                          y2={q.y}
+                          stroke="oklch(0.35 0.05 240 / 0.55)"
+                          strokeWidth={1.5}
+                          strokeDasharray="6 8"
+                          strokeLinecap="round"
+                        />
+                      );
+                    })}
+                    {pts.slice(0, -1).map((p, i) => {
+                      const q = pts[i + 1];
+                      const v = Math.round(summary?.legs?.[i] ?? 0);
+                      const color =
+                        v < SPEED_LOW
+                          ? SPEED_COLOR_LOW
+                          : v < SPEED_HIGH
+                            ? "var(--foreground)"
+                            : SPEED_COLOR_HIGH;
+                      const mx = (p.x + q.x) / 2;
+                      const my = (p.y + q.y) / 2;
+                      const dx = q.x - p.x;
+                      const dy = q.y - p.y;
+                      const len = Math.max(1, Math.hypot(dx, dy));
+                      // perpendicular offset (normal)
+                      const OFF = 10;
+                      const nx = -dy / len;
+                      const ny = dx / len;
+                      const lx = mx + nx * OFF;
+                      const ly = my + ny * OFF;
+                      const label = `${v}%`;
+                      const w = label.length * 6 + 6;
+                      const h = 12;
+                      return (
+                        <g key={`lbl-${i}`}>
+                          <rect
+                            x={lx - w / 2}
+                            y={ly - h / 2}
+                            width={w}
+                            height={h}
+                            rx={3}
+                            fill="var(--background)"
+                          />
+                          <text
+                            x={lx}
+                            y={ly}
+                            textAnchor="middle"
+                            dominantBaseline="central"
+                            fontSize={10}
+                            fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
+                            fontWeight={600}
+                            fill={color}
+                            style={{ fontVariantNumeric: "tabular-nums" }}
+                          >
+                            {label}
+                          </text>
+                        </g>
+                      );
+                    })}
+                    {pts.map((p) => (
+                      <g key={`wp-${p.id}`}>
+                        <circle
+                          cx={p.x}
+                          cy={p.y}
+                          r={8}
+                          fill="oklch(0.18 0.01 240)"
+                        />
+                        <text
+                          x={p.x}
+                          y={p.y}
+                          textAnchor="middle"
+                          dominantBaseline="central"
+                          fontSize={9}
+                          fontWeight={700}
+                          fill="#fff"
+                          fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
+                        >
+                          {p.id}
+                        </text>
+                      </g>
+                    ))}
+                  </svg>
+                </div>
+              );
+            })()}
 
             <div className="flex flex-col gap-2">
               <button
