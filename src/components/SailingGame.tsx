@@ -522,9 +522,18 @@ export function SailingGame() {
   windLevelRef.current = windLevel;
   windFromDirectionRef.current = windFromDirection;
 
+  // Timer for the auto-continue after finishing a leg. Ref so we can cancel
+  // it from resetGame and on unmount, guaranteeing manual reset and the
+  // auto-continue never race.
+  const continueTimerRef = useRef<number | null>(null);
+
   const resetGame = () => {
     const canvas = canvasRef.current;
     if (!canvas) return;
+    if (continueTimerRef.current !== null) {
+      window.clearTimeout(continueTimerRef.current);
+      continueTimerRef.current = null;
+    }
     stateRef.current = createInitialState(window.innerWidth, window.innerHeight);
     setFinished(false);
   };
