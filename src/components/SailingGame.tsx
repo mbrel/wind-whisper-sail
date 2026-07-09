@@ -1280,7 +1280,7 @@ export function SailingGame() {
                 avg < SPEED_LOW
                   ? SPEED_COLOR_LOW
                   : avg < SPEED_HIGH
-                    ? SPEED_COLOR_MID
+                    ? "var(--foreground)"
                     : SPEED_COLOR_HIGH;
               return (
                 <div className="mb-5 flex flex-col items-center">
