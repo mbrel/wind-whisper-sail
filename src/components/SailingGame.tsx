@@ -684,8 +684,9 @@ export function SailingGame() {
 
         if (bounceLock) {
           steerInput = 0;
-          trimInput = 0;
+          // Trim is never locked by the edge — sail trim is unrelated to the wall.
         }
+
 
         // Capsized: lock controls (no steering, no trimming, no forward force).
         // Player can tap any control input to recover early; otherwise auto-reset.
