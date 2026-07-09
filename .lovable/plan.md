@@ -1,40 +1,68 @@
 ## Goal
 
-Replace the text list of leg speeds in the route-complete modal with a small SVG recreation of the actual completed route, with each leg's average speed labeled on its segment using the same speed color semantics as the live indicator.
+Make the success modal feel like the game: unify typography, apply the live speed-color semantics (including green) to the average speed number/percent, and refine the mini route so it visually matches the game's dashed guide + waypoint markers with guaranteed no overlap.
 
-## Changes (all in `src/components/SailingGame.tsx`, modal block ~lines 1303–1324)
+All changes are in `src/components/SailingGame.tsx` (modal block ~1262–1437). No new files, no new tokens, no logic changes.
 
-**1. Remove** the current leg list `<div className="mb-5 space-y-1.5 ...">...</div>`.
+## 1. Typography — one family across the modal
 
-**2. Add** an inline `<RouteSummarySvg />` (kept local, no new file) rendered between the overall average and the action buttons.
+The game canvas uses `ui-sans-serif, system-ui` for waypoint labels and the app default sans for UI. There is no mono font in the game itself — the mono in the modal is inconsistent.
 
-### RouteSummarySvg behavior
+Change the modal to a single family = the app's default sans (same as buttons and the `Route complete` label), removing `font-mono` / `tabular-nums` from:
 
-- Reads `stateRef.current.waypoints` (positions captured when the route finished — they don't change until reset) and `summary.legs`.
-- Computes a bounding box of the 4 waypoints, applies uniform scale + centering into a fixed viewBox (e.g. `160×110`, ~24px inner padding) so the actual route shape/proportions are preserved.
-- Renders an `<svg>` with `viewBox` and `class="w-full h-auto"` so it scales with the modal width.
+- Average speed number + `%` span (line 1288)
+- Buttons already OK (no change)
+- `Route complete` label already OK
 
-### Visual elements (match in-game style)
+Inside the SVG:
+- Waypoint label `<text>` → drop `fontFamily="ui-monospace,..."`. Use `ui-sans-serif, system-ui` (matches `drawMarker`), keep `fontWeight={700}`.
+- Leg percentage `<text>` → drop mono `fontFamily`. Use inherited sans, `fontWeight={600}`, no `tabular-nums`.
 
-- **Segments**: one `<line>` per leg (A→B, B→C, C→D) using the same dashed guide style as the game — stroke `oklch(0.35 0.05 240 / 0.55)` (slightly stronger than in-game 0.22 for legibility at small scale), `stroke-width="1.5"`, `stroke-dasharray="6 8"`, `stroke-linecap="round"`.
-- **Waypoints**: dark filled circles (r≈7) using `oklch(0.18 0.01 240)` with the letter A/B/C/D centered in white, matching `drawMarker`'s look.
-- **Leg speed labels**: at each segment midpoint, a `<text>` showing `{pct}%`, colored using the existing thresholds:
-  - `avg < SPEED_LOW` → `SPEED_COLOR_LOW`
-  - `avg < SPEED_HIGH` → `SPEED_COLOR_HIGH` (green) — same semantics used in the live indicator; keep exact existing thresholds/constants. (Mid range stays uncolored / foreground for consistency with the top-line avg treatment already in place.)
-  - Add a small white/`background`-colored `<rect>` behind the text (with slight padding + rounded corners) so labels stay readable when they overlap the dashed line.
-  - Offset the label perpendicular to the segment by a few px so it sits next to, not directly on, the line.
-  - Font: `font-mono`, `font-size: 10`, `tabular-nums`.
+Result: one consistent font family across `Route complete`, `67%`, `Average speed`, leg `%`, `A/B/C/D`, and both buttons.
 
-### Overall average (already present)
+## 2. Average speed color — full semantics on number + `%`
 
-- Keep as-is above the visualization. It already uses the same speed color semantics — no change.
+Currently mid-range renders the number in `var(--foreground)` and the `%` in `text-foreground/40`. Both should adopt the live speed indicator's exact semantics.
 
-### Layout
+Update the ternary and apply `color` to BOTH the number and the `%` span:
 
-- Container: `<div className="mb-5 border-t border-foreground/10 pt-4">` wrapping the SVG, replacing the old list container.
+```
+const color =
+  avg < SPEED_LOW  ? SPEED_COLOR_LOW  :
+  avg < SPEED_HIGH ? SPEED_COLOR_MID  :
+                     SPEED_COLOR_HIGH;
+```
+
+- Wrap the number and `%` in one element with `style={{ color }}`.
+- Remove the `text-foreground/40` override on the `%` span; keep it slightly smaller (`text-xl align-top`) but same color.
+- `Average speed` label stays neutral (`text-foreground/50`).
+
+## 3. Route visualisation — match the game, prevent overlaps
+
+Style parity with the in-game render (`drawMarker` + dashed guide, lines 1595–1634):
+
+- Line stroke: keep `oklch(0.35 0.05 240 / 0.55)` (slightly stronger than the in-game 0.22 for legibility at small scale), `strokeWidth={1.5}`, `strokeDasharray="6 8"`, `strokeLinecap="round"` — unchanged.
+- Waypoint circles: keep solid `oklch(0.18 0.01 240)`, white label centered — matches `drawMarker`. Font swapped to sans (see §1). Radius scales with layout (below).
+
+Adaptive sizing + no-overlap logic inside the existing IIFE (replacing the current fixed `r=8`, `OFF=10`, `fontSize=10`):
+
+1. Compute layout as today (bounding box → uniform scale + center into viewBox). Bump viewBox to `220×150` and `PAD` to `26` for more breathing room.
+2. After computing `pts`, compute `minSep = min pairwise distance` between waypoints.
+3. Derive sizes from `minSep`:
+   - `wpR = clamp(6, 12, minSep * 0.28)`
+   - `wpFont = round(wpR * 1.05)` (mirrors `drawMarker`)
+   - `legFont = clamp(9, 12, minSep * 0.22)`
+   - `labelPad = 3`
+4. Leg label placement — pick the side of each segment that avoids waypoints and other leg labels:
+   - Candidate positions: perpendicular offset `± OFF` from midpoint, where `OFF = wpR + legFont * 0.7 + 4`.
+   - For each candidate, compute the label's AABB (`w = measured chars * legFont * 0.6 + labelPad*2`, `h = legFont + labelPad*2`).
+   - Score = min distance from the AABB to (a) every waypoint circle (must be `> wpR + 2`) and (b) every already-placed leg label AABB (must not intersect).
+   - Pick the higher-scoring side; if both fail hard constraints, shift the midpoint along the segment by ±15% and retry, then fall back to the best-scoring option.
+5. Draw order: dashed segments → leg-label background `<rect>` (background-colored, rounded) → leg-label text → waypoint circles + letters LAST so waypoints always sit on top and remain fully legible.
+6. Keep everything inside the viewBox by clamping the final label center to `[PAD/2, VW - PAD/2] × [PAD/2, VH - PAD/2]`.
 
 ## Non-goals
 
-- No changes to itinerary generation, boat physics, boundary bounce, i18n strings, or action buttons.
-- No new color tokens or thresholds.
-- Not adding leg labels (A→B) as text — the letters on the waypoints already convey which segment each percentage belongs to.
+- No changes to itinerary generation, physics, i18n, buttons, or the icon at the top of the modal.
+- No new color tokens, no changes to `SPEED_LOW` / `SPEED_HIGH` / speed color constants.
+- No changes to the in-game canvas rendering.
