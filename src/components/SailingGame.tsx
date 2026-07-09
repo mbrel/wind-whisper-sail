@@ -569,13 +569,6 @@ export function SailingGame() {
       window.clearTimeout(continueTimerRef.current);
       continueTimerRef.current = null;
     }
-  const resetGame = () => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    if (continueTimerRef.current !== null) {
-      window.clearTimeout(continueTimerRef.current);
-      continueTimerRef.current = null;
-    }
     stateRef.current = createInitialState(window.innerWidth, window.innerHeight);
     setFinished(false);
     setSummary(null);
