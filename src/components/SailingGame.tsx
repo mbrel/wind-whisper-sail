@@ -1035,6 +1035,10 @@ export function SailingGame() {
       cancelAnimationFrame(raf);
       window.clearTimeout(focusTimer);
       window.clearInterval(hudInterval);
+      if (continueTimerRef.current !== null) {
+        window.clearTimeout(continueTimerRef.current);
+        continueTimerRef.current = null;
+      }
       window.removeEventListener("resize", resize);
       document.removeEventListener("keydown", onKeyDown);
       document.removeEventListener("keyup", onKeyUp);
