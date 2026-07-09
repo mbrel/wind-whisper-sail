@@ -1331,8 +1331,8 @@ export function SailingGame() {
               const clamp = (lo: number, hi: number, v: number) =>
                 Math.max(lo, Math.min(hi, v));
               const wpR = clamp(6, 12, minSep * 0.28);
-              const wpFont = Math.round(wpR * 1.05);
-              const legFont = clamp(9, 12, minSep * 0.22);
+              const wpFont = Math.round(wpR * 1.15);
+              const legFont = clamp(10, 13, minSep * 0.24);
               const labelPad = 3;
 
               type Box = { cx: number; cy: number; w: number; h: number };
