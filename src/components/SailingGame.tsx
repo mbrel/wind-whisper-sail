@@ -1301,7 +1301,7 @@ export function SailingGame() {
             })()}
 
             {(() => {
-              const wps = stateRef.current.waypoints;
+              const wps = stateRef.current?.waypoints;
               if (!wps || wps.length < 2) return null;
               const VW = 200, VH = 130, PAD = 22;
               const xs = wps.map((w) => w.x);
