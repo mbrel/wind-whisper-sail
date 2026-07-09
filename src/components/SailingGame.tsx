@@ -169,27 +169,151 @@ function isMobileLayout(width: number, height: number): boolean {
   return width < 640 || height / width > 1.3;
 }
 
-function createInitialState(width: number, height: number): GameState {
-  let waypoints: Waypoint[];
+interface PlayInsets {
+  left: number;
+  right: number;
+  top: number;
+  bottom: number;
+}
+
+// Padded inner rectangle for waypoint placement. On mobile the top inset is
+// bumped to clear the WIND FROM header card so waypoint A (and the initial
+// A→B leg) is never hidden behind chrome. Side/bottom insets stay well
+// outside the 80px bounce band (minX/Y=20 + edgeBand=60).
+function getPlayInsets(width: number, height: number): PlayInsets {
   if (isMobileLayout(width, height)) {
-    // Pixel-based padded inner rectangle. Insets are ASYMMETRIC on top so
-    // waypoint A (and the boat's initial rightward leg to B) sits below the
-    // header chrome (WIND STRENGTH pill left, WIND FROM compass card right),
-    // never behind it. Side/bottom insets stay outside the 80px bounce band
-    // (minX/Y=20 + edgeBand=60) with a comfortable approach margin.
     const sideInset = Math.max(96, width * 0.18);
     const topInset = Math.max(210, height * 0.28);
     const bottomInset = Math.max(110, height * 0.14);
-    const innerW = Math.max(1, width - 2 * sideInset);
-    const innerH = Math.max(1, height - topInset - bottomInset);
-    const left = sideInset;
-    const right = sideInset + innerW;
-    const top = topInset;
+    return {
+      left: sideInset,
+      right: width - sideInset,
+      top: topInset,
+      bottom: height - bottomInset,
+    };
+  }
+  // Desktop: modest symmetric inset so random itineraries still stay clear
+  // of the bounce band and screen chrome.
+  const sideInset = Math.max(100, width * 0.08);
+  const topInset = Math.max(120, height * 0.12);
+  const bottomInset = Math.max(100, height * 0.12);
+  return {
+    left: sideInset,
+    right: width - sideInset,
+    top: topInset,
+    bottom: height - bottomInset,
+  };
+}
+
+function clampToPlayArea(x: number, y: number, insets: PlayInsets) {
+  return {
+    x: Math.max(insets.left, Math.min(insets.right, x)),
+    y: Math.max(insets.top, Math.min(insets.bottom, y)),
+  };
+}
+
+// PERMANENT RULE: whenever a new itinerary is created (initial state, reset,
+// or post-finish continuation), the boat must begin on a valid sailing
+// course — never in the no-go zone. If the current heading is inside the
+// no-go arc, snap it to the nearer of the two beam reaches (windDir ± 90°).
+function ensureSailableHeading(heading: number, windDir: number): number {
+  if (angleToWind(heading, windDir) <= NOGO_THRESHOLD - 10) return heading;
+  const beamA = ((windDir - 90) % 360 + 360) % 360;
+  const beamB = ((windDir + 90) % 360 + 360) % 360;
+  const h = ((heading % 360) + 360) % 360;
+  const dA = Math.min(Math.abs(beamA - h), 360 - Math.abs(beamA - h));
+  const dB = Math.min(Math.abs(beamB - h), 360 - Math.abs(beamB - h));
+  return dA <= dB ? beamA : beamB;
+}
+
+function bearingDeg(fromX: number, fromY: number, toX: number, toY: number): number {
+  return (Math.atan2(toY - fromY, toX - fromX) * 180) / Math.PI;
+}
+
+function isSailableBearing(
+  fromX: number, fromY: number, toX: number, toY: number, windDir: number,
+): boolean {
+  return angleToWind(bearingDeg(fromX, fromY, toX, toY), windDir) <= NOGO_THRESHOLD - 10;
+}
+
+// Generate a 4-waypoint itinerary starting at (startX, startY). Each next
+// point is sampled inside the padded play area subject to:
+//   - direct bearing from the previous point is sailable (not straight upwind)
+//   - minimum leg length (visually distinct legs)
+// Falls back to relaxing the sailable constraint after ~30 attempts (rare;
+// the player can always tack).
+function generateItinerary(
+  width: number,
+  height: number,
+  startX: number,
+  startY: number,
+  windDir: number,
+  avoidPoint?: { x: number; y: number },
+): Waypoint[] {
+  const insets = getPlayInsets(width, height);
+  const start = clampToPlayArea(startX, startY, insets);
+  const ids: Array<"A" | "B" | "C" | "D"> = ["A", "B", "C", "D"];
+  const points: Array<{ x: number; y: number }> = [start];
+
+  const innerW = Math.max(1, insets.right - insets.left);
+  const innerH = Math.max(1, insets.bottom - insets.top);
+  const minLegDist = Math.min(innerW, innerH) * 0.3;
+  const avoidRadius = Math.min(innerW, innerH) * 0.15;
+
+  for (let i = 1; i < ids.length; i++) {
+    const prev = points[i - 1];
+    let chosen: { x: number; y: number } | null = null;
+    for (let attempt = 0; attempt < 30; attempt++) {
+      const cand = {
+        x: insets.left + Math.random() * innerW,
+        y: insets.top + Math.random() * innerH,
+      };
+      const dPrev = Math.hypot(cand.x - prev.x, cand.y - prev.y);
+      if (dPrev < minLegDist) continue;
+      if (i === 1 && avoidPoint) {
+        const dAvoid = Math.hypot(cand.x - avoidPoint.x, cand.y - avoidPoint.y);
+        if (dAvoid < avoidRadius) continue;
+      }
+      if (!isSailableBearing(prev.x, prev.y, cand.x, cand.y, windDir)) continue;
+      chosen = cand;
+      break;
+    }
+    if (!chosen) {
+      // Fallback: relax sailable constraint but keep min distance.
+      for (let attempt = 0; attempt < 30; attempt++) {
+        const cand = {
+          x: insets.left + Math.random() * innerW,
+          y: insets.top + Math.random() * innerH,
+        };
+        if (Math.hypot(cand.x - prev.x, cand.y - prev.y) >= minLegDist) {
+          chosen = cand;
+          break;
+        }
+      }
+    }
+    if (!chosen) {
+      // Absolute fallback: opposite corner of the inner rect.
+      chosen = {
+        x: prev.x < (insets.left + insets.right) / 2 ? insets.right : insets.left,
+        y: prev.y < (insets.top + insets.bottom) / 2 ? insets.bottom : insets.top,
+      };
+    }
+    points.push(chosen);
+  }
+
+  return points.map((p, i) => ({ id: ids[i], x: p.x, y: p.y }));
+}
+
+function createInitialState(width: number, height: number): GameState {
+  const insets = getPlayInsets(width, height);
+  let waypoints: Waypoint[];
+  if (isMobileLayout(width, height)) {
+    const innerH = insets.bottom - insets.top;
     waypoints = [
-      { id: "A", x: left,  y: top },
-      { id: "B", x: right, y: top + innerH * 0.35 },
-      { id: "C", x: left,  y: top + innerH * 0.70 },
-      { id: "D", x: right, y: top + innerH },
+      { id: "A", x: insets.left,  y: insets.top },
+      { id: "B", x: insets.right, y: insets.top + innerH * 0.35 },
+      { id: "C", x: insets.left,  y: insets.top + innerH * 0.70 },
+      { id: "D", x: insets.right, y: insets.top + innerH },
     ];
   } else {
     waypoints = [
@@ -199,13 +323,15 @@ function createInitialState(width: number, height: number): GameState {
       { id: "D", x: width * 0.92, y: height * 0.2 },
     ];
   }
+  const windDir = 90;
+  const heading = ensureSailableHeading(0, windDir);
   return {
     boat: { x: waypoints[0].x, y: waypoints[0].y },
-    heading: 0,
+    heading,
     sailAngle: 45, // neutral starting trim; never derived from optimalSail at runtime
     rudderAngle: 0,
     speed: 0,
-    windDir: 90,
+    windDir,
     windStrength: 1.0,
     windPhase: 0,
     waypoints,
