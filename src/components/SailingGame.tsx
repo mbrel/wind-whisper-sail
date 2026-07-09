@@ -887,6 +887,17 @@ export function SailingGame() {
         if (s.capsized) target = 0;
         s.speed += (target - s.speed) * Math.min(1, dt * 5);
 
+        // Per-leg speed accumulator. Records samples in the leg the boat is
+        // currently sailing (leg 0 = A→B while heading to waypoint index 1).
+        if (!s.finished && !s.capsized && s.currentTarget < s.waypoints.length) {
+          const legIdx = s.currentTarget - 1;
+          if (legIdx >= 0 && legIdx < s.legStats.length) {
+            const leg = s.legStats[legIdx];
+            leg.sum += Math.max(0, s.speed) * 100;
+            leg.samples += 1;
+          }
+        }
+
         // Splashes: spawn rate ramps hard inside the critical band so the
         // boat looks like it's plowing rail-down as capsize approaches.
         const critUrgency = Math.max(
