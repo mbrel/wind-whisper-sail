@@ -1,104 +1,40 @@
-All changes in `src/components/SailingGame.tsx`. Two i18n string additions and one favicon `<img>` in the modal.
+## Goal
 
-## 1. Persistent success modal (no auto-continue)
+Replace the text list of leg speeds in the route-complete modal with a small SVG recreation of the actual completed route, with each leg's average speed labeled on its segment using the same speed color semantics as the live indicator.
 
-- **Remove the auto-continue timer** in the finish handler (lines 1016–1047). Keep only `s.finished = true; setFinished(true);` plus the leg-stats finalization below. Drop `continueTimerRef` reads inside the finish block. Keep the `continueTimerRef` field + unmount cleanup as a defensive no-op (harmless if nothing schedules it) — or delete it entirely along with the ref declaration; both are fine.
-- Modal stays visible until the user clicks one of the two actions.
+## Changes (all in `src/components/SailingGame.tsx`, modal block ~lines 1303–1324)
 
-## 2. Per-leg speed tracking
+**1. Remove** the current leg list `<div className="mb-5 space-y-1.5 ...">...</div>`.
 
-Add to `GameState`:
+**2. Add** an inline `<RouteSummarySvg />` (kept local, no new file) rendered between the overall average and the action buttons.
 
-```ts
-legStats: Array<{ sum: number; samples: number }>; // length = waypoints.length - 1
-```
+### RouteSummarySvg behavior
 
-- Initialize in `createInitialState` and after each new itinerary as `[{sum:0,samples:0}, {sum:0,samples:0}, {sum:0,samples:0}]` (3 legs: A→B, B→C, C→D).
-- In the main loop, right after `s.speed` is computed each frame and while `!s.finished && !s.capsized && s.currentTarget < s.waypoints.length`, accumulate into the active leg:
-  ```
-  const legIdx = s.currentTarget - 1; // 0 while sailing to B, 1 to C, 2 to D
-  const leg = s.legStats[legIdx];
-  leg.sum += s.speed * 100; // store as 0..100 pct to match HUD
-  leg.samples += 1;
-  ```
-- On waypoint reach, no special handling needed — the next frame's `currentTarget` naturally routes samples into the next leg. On final waypoint reach (`s.finished = true`), stop accumulating (the guard above handles this).
-- Derive the modal numbers from `stateRef.current.legStats` at render time via a small `useEffect` triggered on `finished`, snapshotting into React state so the modal is stable:
-  ```ts
-  const [summary, setSummary] = useState<null | {avg:number; legs:number[]}>(null);
-  useEffect(() => {
-    if (!finished) { setSummary(null); return; }
-    const legs = stateRef.current!.legStats.map(l => l.samples ? l.sum/l.samples : 0);
-    const totalSum = stateRef.current!.legStats.reduce((a,l)=>a+l.sum,0);
-    const totalSamples = stateRef.current!.legStats.reduce((a,l)=>a+l.samples,0);
-    setSummary({ avg: totalSamples ? totalSum/totalSamples : 0, legs });
-  }, [finished]);
-  ```
+- Reads `stateRef.current.waypoints` (positions captured when the route finished — they don't change until reset) and `summary.legs`.
+- Computes a bounding box of the 4 waypoints, applies uniform scale + centering into a fixed viewBox (e.g. `160×110`, ~24px inner padding) so the actual route shape/proportions are preserved.
+- Renders an `<svg>` with `viewBox` and `class="w-full h-auto"` so it scales with the modal width.
 
-## 3. Modal UI redesign
+### Visual elements (match in-game style)
 
-Replace lines 1205–1218 with:
+- **Segments**: one `<line>` per leg (A→B, B→C, C→D) using the same dashed guide style as the game — stroke `oklch(0.35 0.05 240 / 0.55)` (slightly stronger than in-game 0.22 for legibility at small scale), `stroke-width="1.5"`, `stroke-dasharray="6 8"`, `stroke-linecap="round"`.
+- **Waypoints**: dark filled circles (r≈7) using `oklch(0.18 0.01 240)` with the letter A/B/C/D centered in white, matching `drawMarker`'s look.
+- **Leg speed labels**: at each segment midpoint, a `<text>` showing `{pct}%`, colored using the existing thresholds:
+  - `avg < SPEED_LOW` → `SPEED_COLOR_LOW`
+  - `avg < SPEED_HIGH` → `SPEED_COLOR_HIGH` (green) — same semantics used in the live indicator; keep exact existing thresholds/constants. (Mid range stays uncolored / foreground for consistency with the top-line avg treatment already in place.)
+  - Add a small white/`background`-colored `<rect>` behind the text (with slight padding + rounded corners) so labels stay readable when they overlap the dashed line.
+  - Offset the label perpendicular to the segment by a few px so it sits next to, not directly on, the line.
+  - Font: `font-mono`, `font-size: 10`, `tabular-nums`.
 
-```
-Sail Away favicon (48px, /apple-touch-icon.png, alt="")
-"Route complete" heading (small, muted)
-Big average speed: <round>% (5xl/6xl, tabular-nums, colored via SPEED_LOW/HIGH tokens)
-Label: "Average speed" (xs uppercase, muted)
---- divider ---
-Row: "A → B  <avg>%"   (text-sm, muted, tabular-nums)
-Row: "B → C  <avg>%"
-Row: "C → D  <avg>%"
-Two buttons:
-  [Sail again]      primary  (repeats same route)
-  [Sail a new path] outlined (new itinerary)
-```
+### Overall average (already present)
 
-No trophies/medals/checkmarks/confetti. Optional small inline SVG wind-line glyph before "Average speed" label (2 short horizontal lines with a trailing arrowhead) — matches existing minimalist canvas aesthetic.
+- Keep as-is above the visualization. It already uses the same speed color semantics — no change.
 
-## 4. Two actions
+### Layout
 
-- **`sailSameRoute`** — clones the current `s.waypoints` positions verbatim into a fresh state:
-  ```
-  const prev = stateRef.current!.waypoints.map(w => ({...w}));
-  stateRef.current = createInitialState(w,h);
-  stateRef.current.waypoints = prev;
-  stateRef.current.boat = { x: prev[0].x, y: prev[0].y };
-  stateRef.current.heading = ensureSailableHeading(
-    bearingDeg(prev[0].x, prev[0].y, prev[1].x, prev[1].y), stateRef.current.windDir
-  );
-  setFinished(false);
-  ```
-  Does NOT touch `lastItinerarySig` (same route intentionally repeats). Reset `legStats` to zeros.
+- Container: `<div className="mb-5 border-t border-foreground/10 pt-4">` wrapping the SVG, replacing the old list container.
 
-- **`sailNewPath`** — behaves like today's `resetGame`: calls `createInitialState(w,h)` which routes through `generateItinerary`, which honors the existing `lastItinerarySig` different-from-previous rule. Just before, temporarily seed `lastItinerarySig = sigOf(currentWaypoints)` so the newly-generated path is guaranteed different from the one just completed (not from some earlier reset).
+## Non-goals
 
-Both handlers clear `continueTimerRef` if present.
-
-## 5. i18n additions
-
-Add to STRINGS.en / STRINGS.es:
-
-```
-routeComplete: "Route complete" / "Recorrido completado"
-averageSpeed: "Average speed" / "Velocidad media"
-legLabel: (a,b)=>`${a} → ${b}`  (shared, no i18n needed)
-sailSameRoute: "Sail again" / "Navegar otra vez"        (repeats same course)
-sailNewPath:   "Sail a new path" / "Nueva ruta"
-```
-
-Remove the now-misleading `sailAgainHint` from the modal (keep in strings or drop — cosmetic).
-
-## 6. Permanent itinerary rules (unchanged, restated)
-
-Already enforced in current code; no changes:
-- `lastItinerarySig` + retry loop ⇒ new path differs from previous.
-- `getPlayInsets` keeps waypoints inside padded rectangle (mobile has larger top/side insets).
-- `isSailableBearing` filter in `generateItinerary` + `ensureSailableHeading` in `createInitialState` ⇒ boat always starts on a valid sailing course, never in the no-go zone.
-- "Sail again" (same route) reuses waypoints that were already generated under these rules, so it inherits them too.
-
-## Verification
-
-- Complete a route on mobile 390×732 — modal appears and stays until action clicked; big average % matches HUD averages roughly; 3 leg rows show A→B, B→C, C→D percentages.
-- Click "Sail again" — same waypoint positions redraw, boat at A, heading sailable, no auto-restart.
-- Click "Sail a new path" 3× — each course visibly different, all inside padded area, boat heading always in green (sailable) zone at start.
-- No auto-continue timer fires (wait 5s on the modal — nothing happens).
-- Existing `heel.test.ts` still passes.
+- No changes to itinerary generation, boat physics, boundary bounce, i18n strings, or action buttons.
+- No new color tokens or thresholds.
+- Not adding leg labels (A→B) as text — the letters on the waypoints already convey which segment each percentage belongs to.
