@@ -1260,19 +1260,103 @@ export function SailingGame() {
       )}
 
       {finished && (
-        <div className="absolute inset-0 flex items-center justify-center bg-background/50 backdrop-blur-sm">
-          <div className="rounded-2xl bg-background p-8 shadow-xl">
-            <h2 className="mb-2 text-xl font-semibold">{t.finished}</h2>
-            <p className="mb-6 text-sm text-foreground/50">{t.sailAgainHint}</p>
-            <button
-              onClick={resetGame}
-              className="rounded-lg bg-primary px-6 py-2 text-sm font-medium text-primary-foreground transition hover:opacity-90"
-            >
-              {t.sailAgain}
-            </button>
+        <div className="absolute inset-0 z-20 flex items-center justify-center bg-background/60 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-xs rounded-2xl bg-background p-6 shadow-xl ring-1 ring-foreground/10 sm:max-w-sm sm:p-7">
+            <div className="mb-4 flex flex-col items-center">
+              <img
+                src="/apple-touch-icon.png"
+                alt=""
+                aria-hidden="true"
+                className="mb-3 h-12 w-12 rounded-xl"
+              />
+              <p className="text-[11px] font-medium uppercase tracking-widest text-foreground/50">
+                {t.routeComplete}
+              </p>
+            </div>
+
+            {(() => {
+              const avg = Math.round(summary?.avg ?? 0);
+              const color =
+                avg < SPEED_LOW
+                  ? SPEED_COLOR_LOW
+                  : avg < SPEED_HIGH
+                    ? SPEED_COLOR_MID
+                    : SPEED_COLOR_HIGH;
+              return (
+                <div className="mb-5 flex flex-col items-center">
+                  <div
+                    className="font-mono text-6xl font-semibold leading-none tabular-nums"
+                    style={{ color }}
+                  >
+                    {avg}
+                    <span className="ml-1 align-top text-xl font-normal text-foreground/40">
+                      %
+                    </span>
+                  </div>
+                  <div className="mt-2 flex items-center gap-1.5 text-[10px] font-medium uppercase tracking-wider text-foreground/50">
+                    <svg
+                      width="18"
+                      height="10"
+                      viewBox="0 0 18 10"
+                      fill="none"
+                      aria-hidden="true"
+                      className="opacity-60"
+                    >
+                      <path
+                        d="M1 3 H11 M1 7 H8 M11 3 L14 5 L11 7"
+                        stroke="currentColor"
+                        strokeWidth="1.2"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                    </svg>
+                    {t.averageSpeed}
+                  </div>
+                </div>
+              );
+            })()}
+
+            <div className="mb-5 space-y-1.5 border-t border-foreground/10 pt-3">
+              {(["A", "B", "C", "D"] as const).slice(0, -1).map((from, i) => {
+                const to = (["A", "B", "C", "D"] as const)[i + 1];
+                const v = Math.round(summary?.legs?.[i] ?? 0);
+                return (
+                  <div
+                    key={from}
+                    className="flex items-center justify-between text-sm text-foreground/60"
+                  >
+                    <span className="font-mono tracking-wider">
+                      {from} → {to}
+                    </span>
+                    <span className="font-mono tabular-nums">
+                      {v}
+                      <span className="ml-0.5 text-[10px] text-foreground/40">
+                        %
+                      </span>
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="flex flex-col gap-2">
+              <button
+                onClick={sailSameRoute}
+                className="rounded-lg bg-primary px-5 py-2.5 text-sm font-medium text-primary-foreground transition hover:opacity-90"
+              >
+                {t.sailSameRoute}
+              </button>
+              <button
+                onClick={sailNewPath}
+                className="rounded-lg border border-foreground/20 bg-transparent px-5 py-2.5 text-sm font-medium text-foreground/80 transition hover:bg-foreground/5"
+              >
+                {t.sailNewPath}
+              </button>
+            </div>
           </div>
         </div>
       )}
+
     </div>
   );
 }
