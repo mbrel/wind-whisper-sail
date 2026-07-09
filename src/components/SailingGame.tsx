@@ -236,12 +236,22 @@ function isSailableBearing(
   return angleToWind(bearingDeg(fromX, fromY, toX, toY), windDir) <= NOGO_THRESHOLD - 10;
 }
 
+// Fingerprint of the last-generated itinerary (rounded x,y of B/C/D). Used
+// as a permanent rule so every new itinerary — initial mount, "Sail again"
+// reset, or post-finish continuation — differs from the previous one.
+type ItinerarySig = string;
+let lastItinerarySig: ItinerarySig | null = null;
+function sigOf(points: Array<{ x: number; y: number }>): ItinerarySig {
+  return points.slice(1).map((p) => `${Math.round(p.x / 8)},${Math.round(p.y / 8)}`).join("|");
+}
+
 // Generate a 4-waypoint itinerary starting at (startX, startY). Each next
 // point is sampled inside the padded play area subject to:
 //   - direct bearing from the previous point is sailable (not straight upwind)
 //   - minimum leg length (visually distinct legs)
 // Falls back to relaxing the sailable constraint after ~30 attempts (rare;
-// the player can always tack).
+// the player can always tack). Retries the whole itinerary a few times if
+// the result matches the previous itinerary's fingerprint.
 function generateItinerary(
   width: number,
   height: number,
@@ -253,78 +263,85 @@ function generateItinerary(
   const insets = getPlayInsets(width, height);
   const start = clampToPlayArea(startX, startY, insets);
   const ids: Array<"A" | "B" | "C" | "D"> = ["A", "B", "C", "D"];
-  const points: Array<{ x: number; y: number }> = [start];
 
   const innerW = Math.max(1, insets.right - insets.left);
   const innerH = Math.max(1, insets.bottom - insets.top);
   const minLegDist = Math.min(innerW, innerH) * 0.3;
   const avoidRadius = Math.min(innerW, innerH) * 0.15;
 
-  for (let i = 1; i < ids.length; i++) {
-    const prev = points[i - 1];
-    let chosen: { x: number; y: number } | null = null;
-    for (let attempt = 0; attempt < 30; attempt++) {
-      const cand = {
-        x: insets.left + Math.random() * innerW,
-        y: insets.top + Math.random() * innerH,
-      };
-      const dPrev = Math.hypot(cand.x - prev.x, cand.y - prev.y);
-      if (dPrev < minLegDist) continue;
-      if (i === 1 && avoidPoint) {
-        const dAvoid = Math.hypot(cand.x - avoidPoint.x, cand.y - avoidPoint.y);
-        if (dAvoid < avoidRadius) continue;
-      }
-      if (!isSailableBearing(prev.x, prev.y, cand.x, cand.y, windDir)) continue;
-      chosen = cand;
-      break;
-    }
-    if (!chosen) {
-      // Fallback: relax sailable constraint but keep min distance.
+  const buildOnce = (): Array<{ x: number; y: number }> => {
+    const points: Array<{ x: number; y: number }> = [start];
+    for (let i = 1; i < ids.length; i++) {
+      const prev = points[i - 1];
+      let chosen: { x: number; y: number } | null = null;
       for (let attempt = 0; attempt < 30; attempt++) {
         const cand = {
           x: insets.left + Math.random() * innerW,
           y: insets.top + Math.random() * innerH,
         };
-        if (Math.hypot(cand.x - prev.x, cand.y - prev.y) >= minLegDist) {
-          chosen = cand;
-          break;
+        const dPrev = Math.hypot(cand.x - prev.x, cand.y - prev.y);
+        if (dPrev < minLegDist) continue;
+        if (i === 1 && avoidPoint) {
+          const dAvoid = Math.hypot(cand.x - avoidPoint.x, cand.y - avoidPoint.y);
+          if (dAvoid < avoidRadius) continue;
+        }
+        if (!isSailableBearing(prev.x, prev.y, cand.x, cand.y, windDir)) continue;
+        chosen = cand;
+        break;
+      }
+      if (!chosen) {
+        for (let attempt = 0; attempt < 30; attempt++) {
+          const cand = {
+            x: insets.left + Math.random() * innerW,
+            y: insets.top + Math.random() * innerH,
+          };
+          if (Math.hypot(cand.x - prev.x, cand.y - prev.y) >= minLegDist) {
+            chosen = cand;
+            break;
+          }
         }
       }
+      if (!chosen) {
+        chosen = {
+          x: prev.x < (insets.left + insets.right) / 2 ? insets.right : insets.left,
+          y: prev.y < (insets.top + insets.bottom) / 2 ? insets.bottom : insets.top,
+        };
+      }
+      points.push(chosen);
     }
-    if (!chosen) {
-      // Absolute fallback: opposite corner of the inner rect.
-      chosen = {
-        x: prev.x < (insets.left + insets.right) / 2 ? insets.right : insets.left,
-        y: prev.y < (insets.top + insets.bottom) / 2 ? insets.bottom : insets.top,
-      };
-    }
-    points.push(chosen);
-  }
+    return points;
+  };
 
+  let points = buildOnce();
+  for (let reroll = 0; reroll < 5 && lastItinerarySig !== null && sigOf(points) === lastItinerarySig; reroll++) {
+    points = buildOnce();
+  }
+  lastItinerarySig = sigOf(points);
   return points.map((p, i) => ({ id: ids[i], x: p.x, y: p.y }));
 }
 
+
 function createInitialState(width: number, height: number): GameState {
   const insets = getPlayInsets(width, height);
-  let waypoints: Waypoint[];
-  if (isMobileLayout(width, height)) {
-    const innerH = insets.bottom - insets.top;
-    waypoints = [
-      { id: "A", x: insets.left,  y: insets.top },
-      { id: "B", x: insets.right, y: insets.top + innerH * 0.35 },
-      { id: "C", x: insets.left,  y: insets.top + innerH * 0.70 },
-      { id: "D", x: insets.right, y: insets.top + innerH },
-    ];
-  } else {
-    waypoints = [
-      { id: "A", x: width * 0.1, y: height * 0.45 },
-      { id: "B", x: width * 0.42, y: height * 0.45 },
-      { id: "C", x: width * 0.72, y: height * 0.78 },
-      { id: "D", x: width * 0.92, y: height * 0.2 },
-    ];
-  }
   const windDir = 90;
-  const heading = ensureSailableHeading(0, windDir);
+  // Randomize starting waypoint A inside the padded rectangle. Bias A toward
+  // one edge so the first leg has room to breathe. Mobile: A goes near the
+  // top of the padded rect (already clears the WIND FROM card via insets).
+  const mobile = isMobileLayout(width, height);
+  const innerW = insets.right - insets.left;
+  const innerH = insets.bottom - insets.top;
+  const ax = insets.left + (Math.random() < 0.5 ? 0.05 : 0.95) * innerW;
+  const ay = mobile
+    ? insets.top + Math.random() * 0.15 * innerH
+    : insets.top + (0.15 + Math.random() * 0.7) * innerH;
+  const A = clampToPlayArea(ax, ay, insets);
+  const waypoints = generateItinerary(width, height, A.x, A.y, windDir);
+  // Snap heading to point from A toward B, guaranteed sailable.
+  const heading = ensureSailableHeading(
+    bearingDeg(waypoints[0].x, waypoints[0].y, waypoints[1].x, waypoints[1].y),
+    windDir,
+  );
+
   return {
     boat: { x: waypoints[0].x, y: waypoints[0].y },
     heading,
@@ -624,11 +641,10 @@ export function SailingGame() {
         // Sign the bow must rotate (in heading-deg space) to REDUCE aWind.
         const towardWindDir = (Math.sign(headingToWind) || 1) as -1 | 1;
 
-        // Boundary-lock pre-check: if the boat is deep inside the edge band
-        // (or just bounced), suppress player steer/trim input so the bounce
-        // steering below can smoothly redirect without fighting the player,
-        // and so the sail doesn't get retrimmed mid-bounce. Mirrors the
-        // constants used in the bounce block further down.
+        // Boundary-lock pre-check: input is only suppressed when the boat is
+        // pressed hard against the wall AND still driving into it. Merely
+        // entering the edge band no longer takes control away — the assist
+        // below blends inward pull with player input.
         const _minX = 20, _minY = 20;
         const _maxX = w - 20, _maxY = h - 20;
         const _edgeBand = 60;
@@ -637,7 +653,14 @@ export function SailingGame() {
         const _penT = Math.max(0, (_minY + _edgeBand - s.boat.y) / _edgeBand);
         const _penB = Math.max(0, (s.boat.y - (_maxY - _edgeBand)) / _edgeBand);
         const bouncePen = Math.max(_penL, _penR, _penT, _penB);
-        const bounceLock = bouncePen > 0.5 || s.bounceCooldown > 0;
+        let _nx = _penL - _penR;
+        let _ny = _penT - _penB;
+        const _nLen = Math.hypot(_nx, _ny) || 1;
+        _nx /= _nLen; _ny /= _nLen;
+        const _hRadPre = (s.heading * Math.PI) / 180;
+        const _dotPre = Math.cos(_hRadPre) * _nx + Math.sin(_hRadPre) * _ny;
+        const bounceLock = bouncePen > 0.9 && _dotPre < 0;
+
 
         // Combine keyboard (digital) and touch axes (analog -1..1).
         const ax = axisRef.current;
@@ -661,8 +684,9 @@ export function SailingGame() {
 
         if (bounceLock) {
           steerInput = 0;
-          trimInput = 0;
+          // Trim is never locked by the edge — sail trim is unrelated to the wall.
         }
+
 
         // Capsized: lock controls (no steering, no trimming, no forward force).
         // Player can tap any control input to recover early; otherwise auto-reset.
@@ -920,45 +944,52 @@ export function SailingGame() {
           // Only redirect if moving INTO the wall (dot < 0).
           if (dot < 0) {
             // Aim at a sailable heading (beam or broad reach) that points
-            // inward. Candidates: windDir ± 90° (beam, aWind=90°) and
-            // windDir ± 135° (broad, aWind=135°). All four are safely out
-            // of the no-go zone (NOGO_THRESHOLD = 140°). Pick the candidate
-            // with the most positive inward projection; prefer a beam reach
-            // when both a beam and a broad candidate are similarly inward.
+            // inward. All candidates are outside the no-go zone
+            // (NOGO_THRESHOLD=140°). Discard any candidate whose inward
+            // projection is ≤0 so the assist can never steer parallel-to or
+            // into the wall.
             const candidates = [
               { deg: s.windDir - 90,  bias: 0.15 },
               { deg: s.windDir + 90,  bias: 0.15 },
               { deg: s.windDir - 135, bias: 0.0 },
               { deg: s.windDir + 135, bias: 0.0 },
             ];
-            let bestDeg = s.heading;
+            let bestDeg: number | null = null;
             let bestScore = -Infinity;
             for (const c of candidates) {
               const r = (c.deg * Math.PI) / 180;
               const d = Math.cos(r) * nx + Math.sin(r) * ny;
+              if (d <= 0) continue;
               const score = d + c.bias;
               if (score > bestScore) {
                 bestScore = score;
                 bestDeg = c.deg;
               }
             }
+            if (bestDeg === null) {
+              // Fallback: use the inward-normal bearing, snapped sailable.
+              const inwardDeg = (Math.atan2(ny, nx) * 180) / Math.PI;
+              bestDeg = ensureSailableHeading(inwardDeg, s.windDir);
+            }
             const targetDeg = bestDeg;
             // Smoothly turn toward the chosen sailable heading. Stronger
-            // pull the deeper we are in the band.
-            let diff = ((targetDeg - s.heading + 540) % 360) - 180;
+            // pull the deeper we are in the band. Blends with player input.
+            const diff = ((targetDeg - s.heading + 540) % 360) - 180;
             const turn = diff * Math.min(1, dt * (1.5 + pen * 4));
             s.heading += turn;
+            // Permanent rule: assist must never leave the boat in the no-go zone.
+            s.heading = ensureSailableHeading(s.heading, s.windDir);
 
-            // One-shot speed penalty + ripple when we first contact the wall
-            // (penetration nearly 1) and cooldown allows. Cooldown covers the
-            // input-suppression window so player controls stay locked while
-            // the boat completes its turn back into the playable area.
-            if (pen > 0.85 && s.bounceCooldown <= 0) {
+            // One-shot speed penalty + ripple only when actually driving into
+            // the wall (dot < -0.2), near contact, and cooldown allows.
+            // Brushing an edge tangentially no longer counts as a bounce.
+            if (pen > 0.85 && dot < -0.2 && s.bounceCooldown <= 0) {
               s.speed *= 0.85; // -15%
-              s.bounceCooldown = 0.7;
+              s.bounceCooldown = 0.25;
               s.ripples.push({ x: s.boat.x, y: s.boat.y, t: 0 });
             }
           }
+
 
         }
 
