@@ -1,35 +1,104 @@
+All changes in `src/components/SailingGame.tsx`. Two i18n string additions and one favicon `<img>` in the modal.
 
-All work stays in `src/components/SailingGame.tsx`.
+## 1. Persistent success modal (no auto-continue)
 
-## 1. Randomize itinerary on every start / reset
+- **Remove the auto-continue timer** in the finish handler (lines 1016–1047). Keep only `s.finished = true; setFinished(true);` plus the leg-stats finalization below. Drop `continueTimerRef` reads inside the finish block. Keep the `continueTimerRef` field + unmount cleanup as a defensive no-op (harmless if nothing schedules it) — or delete it entirely along with the ref declaration; both are fine.
+- Modal stays visible until the user clicks one of the two actions.
 
-Today `createInitialState` returns a hard-coded zig-zag (mobile) or fixed diagonal (desktop), so every "Sail again" gives the same course. Only the post-finish auto-continue randomizes.
+## 2. Per-leg speed tracking
 
-Changes:
+Add to `GameState`:
 
-- **Reuse `generateItinerary` for the initial state.** In `createInitialState`, pick a random valid starting waypoint A inside `getPlayInsets(width, height)` (biased toward one edge of the padded rectangle so the first leg has room), then call `generateItinerary(width, height, A.x, A.y, windDir)` to produce B/C/D. The boat spawns at A.
-- **Snap the initial heading** so it points from A toward B and is guaranteed sailable: derive `heading = ensureSailableHeading(bearingDeg(A, B), windDir)`. This preserves the permanent no-go-zone rule and makes the first leg immediately sail-able without the player fighting the wind.
-- **"Different from previous" as a permanent rule.** Track the last itinerary's waypoint fingerprint (rounded x,y of B/C/D) in a module-level `lastItinerarySig` variable. `generateItinerary` accepts an optional `avoidSig` and, when the produced itinerary matches, re-rolls up to ~5 times before accepting. On accept, it updates `lastItinerarySig`. This covers all three entry points: initial mount, `resetGame` ("Sail again"), and the post-finish auto-continue — every new itinerary is different from the one before it.
-- **Mobile safety.** `getPlayInsets` already keeps waypoints clear of the WIND-FROM card and the 60px bounce band; nothing changes there. `generateItinerary`'s min-leg-distance stays at ~30% of the shorter inner dimension so waypoints remain distinct and reachable on 390×732.
-- **resetGame** stays a one-liner (`stateRef.current = createInitialState(...)`) — the randomness lives in `createInitialState` now, so "Sail again" naturally produces a new course.
+```ts
+legStats: Array<{ sum: number; samples: number }>; // length = waypoints.length - 1
+```
 
-## 2. Fix mobile edge-lock steering trap
+- Initialize in `createInitialState` and after each new itinerary as `[{sum:0,samples:0}, {sum:0,samples:0}, {sum:0,samples:0}]` (3 legs: A→B, B→C, C→D).
+- In the main loop, right after `s.speed` is computed each frame and while `!s.finished && !s.capsized && s.currentTarget < s.waypoints.length`, accumulate into the active leg:
+  ```
+  const legIdx = s.currentTarget - 1; // 0 while sailing to B, 1 to C, 2 to D
+  const leg = s.legStats[legIdx];
+  leg.sum += s.speed * 100; // store as 0..100 pct to match HUD
+  leg.samples += 1;
+  ```
+- On waypoint reach, no special handling needed — the next frame's `currentTarget` naturally routes samples into the next leg. On final waypoint reach (`s.finished = true`), stop accumulating (the guard above handles this).
+- Derive the modal numbers from `stateRef.current.legStats` at render time via a small `useEffect` triggered on `finished`, snapshotting into React state so the modal is stable:
+  ```ts
+  const [summary, setSummary] = useState<null | {avg:number; legs:number[]}>(null);
+  useEffect(() => {
+    if (!finished) { setSummary(null); return; }
+    const legs = stateRef.current!.legStats.map(l => l.samples ? l.sum/l.samples : 0);
+    const totalSum = stateRef.current!.legStats.reduce((a,l)=>a+l.sum,0);
+    const totalSamples = stateRef.current!.legStats.reduce((a,l)=>a+l.samples,0);
+    setSummary({ avg: totalSamples ? totalSum/totalSamples : 0, legs });
+  }, [finished]);
+  ```
 
-Root cause (lines 627–665 and 893–963): the boundary block computes `bouncePen` from a 60 px edge band, then sets `bounceLock = bouncePen > 0.5 || s.bounceCooldown > 0` and zeros out `steerInput` / `trimInput` whenever locked. On a 390 px-wide phone the left+right edge bands cover ~120 px of ~390 px, so a boat that drifts anywhere near an edge loses steering, gets auto-turned to a canned beam/broad candidate, and — because `bounceCooldown = 0.7s` fires even at light penetration — stays locked for another 0.7 s after the nudge. If the next waypoint is behind the boat, the player literally cannot turn back.
+## 3. Modal UI redesign
 
-Changes:
+Replace lines 1205–1218 with:
 
-- **Only lock input during an actual wall contact, not while approaching one.** Replace the `bouncePen > 0.5` gate with a much stricter condition: lock only if `bouncePen > 0.9 && dot < 0` (i.e. we're right at the wall AND moving into it). Below that, the player keeps full steering and trim. The bounce "steering assist" (turn toward the best sailable inward heading) still runs whenever `pen > 0 && dot < 0`, but as an additive nudge that blends with, rather than overrides, player input.
-- **Blend steering, don't replace it.** In the current code the auto-turn (`s.heading += turn`) is applied on top of the player's steer input in the same frame, which is fine — but only after we stop zeroing `steerInput`. The player's steer keeps working; the assist just adds an inward bias proportional to `pen`.
-- **Shorten and gate the cooldown.** Drop `bounceCooldown` from `0.7 s` to `0.25 s`, and only trigger the -15% speed penalty + cooldown when the boat is actually moving into the wall (`dot < -0.2`) — brushing the edge tangentially no longer counts as a bounce. The cooldown now suppresses only repeat speed penalties, never player input.
-- **Bounce target always sailable and inward.** The candidate list already picks from `windDir ± 90°` (beam) and `windDir ± 135°` (broad) — all outside the no-go zone. Add a hard filter: discard any candidate whose inward projection `d` is `≤ 0`, so the assist can never steer the boat parallel-to or into the wall. If somehow every candidate fails (shouldn't happen with 4 spread 90° apart), fall back to `ensureSailableHeading(bearingInward, windDir)` where `bearingInward` = angle of the inward normal.
-- **Never allow the assist to leave the boat in the no-go zone.** After computing the assist turn, run `s.heading = ensureSailableHeading(s.heading, s.windDir)` — cheap and guarantees the boat can't start a bounce and end up head-to-wind.
-- **Trim is never locked by the edge.** Remove the `trimInput = 0` line from the bounce branch entirely — sail trim has nothing to do with the wall.
+```
+Sail Away favicon (48px, /apple-touch-icon.png, alt="")
+"Route complete" heading (small, muted)
+Big average speed: <round>% (5xl/6xl, tabular-nums, colored via SPEED_LOW/HIGH tokens)
+Label: "Average speed" (xs uppercase, muted)
+--- divider ---
+Row: "A → B  <avg>%"   (text-sm, muted, tabular-nums)
+Row: "B → C  <avg>%"
+Row: "C → D  <avg>%"
+Two buttons:
+  [Sail again]      primary  (repeats same route)
+  [Sail a new path] outlined (new itinerary)
+```
+
+No trophies/medals/checkmarks/confetti. Optional small inline SVG wind-line glyph before "Average speed" label (2 short horizontal lines with a trailing arrowhead) — matches existing minimalist canvas aesthetic.
+
+## 4. Two actions
+
+- **`sailSameRoute`** — clones the current `s.waypoints` positions verbatim into a fresh state:
+  ```
+  const prev = stateRef.current!.waypoints.map(w => ({...w}));
+  stateRef.current = createInitialState(w,h);
+  stateRef.current.waypoints = prev;
+  stateRef.current.boat = { x: prev[0].x, y: prev[0].y };
+  stateRef.current.heading = ensureSailableHeading(
+    bearingDeg(prev[0].x, prev[0].y, prev[1].x, prev[1].y), stateRef.current.windDir
+  );
+  setFinished(false);
+  ```
+  Does NOT touch `lastItinerarySig` (same route intentionally repeats). Reset `legStats` to zeros.
+
+- **`sailNewPath`** — behaves like today's `resetGame`: calls `createInitialState(w,h)` which routes through `generateItinerary`, which honors the existing `lastItinerarySig` different-from-previous rule. Just before, temporarily seed `lastItinerarySig = sigOf(currentWaypoints)` so the newly-generated path is guaranteed different from the one just completed (not from some earlier reset).
+
+Both handlers clear `continueTimerRef` if present.
+
+## 5. i18n additions
+
+Add to STRINGS.en / STRINGS.es:
+
+```
+routeComplete: "Route complete" / "Recorrido completado"
+averageSpeed: "Average speed" / "Velocidad media"
+legLabel: (a,b)=>`${a} → ${b}`  (shared, no i18n needed)
+sailSameRoute: "Sail again" / "Navegar otra vez"        (repeats same course)
+sailNewPath:   "Sail a new path" / "Nueva ruta"
+```
+
+Remove the now-misleading `sailAgainHint` from the modal (keep in strings or drop — cosmetic).
+
+## 6. Permanent itinerary rules (unchanged, restated)
+
+Already enforced in current code; no changes:
+- `lastItinerarySig` + retry loop ⇒ new path differs from previous.
+- `getPlayInsets` keeps waypoints inside padded rectangle (mobile has larger top/side insets).
+- `isSailableBearing` filter in `generateItinerary` + `ensureSailableHeading` in `createInitialState` ⇒ boat always starts on a valid sailing course, never in the no-go zone.
+- "Sail again" (same route) reuses waypoints that were already generated under these rules, so it inherits them too.
 
 ## Verification
 
-- Mobile 390×732: hit "Sail again" 5 times in a row — each course visibly different, A always sits below the WIND FROM card, all waypoints inside the padded rect, boat starts already on a sailable heading (heading arrow within the green zone of the compass).
-- Mobile: sail straight into the left edge with wind from N — bounce triggers, boat turns inward on a beam reach, player retains control the whole time and can immediately steer downward toward the next waypoint. Repeat with right/top/bottom edges.
-- Mobile: park the boat sailing along the left edge tangentially — no speed penalty, no input lock, no repeated bounces.
-- Desktop: no regressions to the current feel; itinerary randomizes but still spans the play area.
-- Existing `heel.test.ts` still passes (physics untouched).
+- Complete a route on mobile 390×732 — modal appears and stays until action clicked; big average % matches HUD averages roughly; 3 leg rows show A→B, B→C, C→D percentages.
+- Click "Sail again" — same waypoint positions redraw, boat at A, heading sailable, no auto-restart.
+- Click "Sail a new path" 3× — each course visibly different, all inside padded area, boat heading always in green (sailable) zone at start.
+- No auto-continue timer fires (wait 5s on the modal — nothing happens).
+- Existing `heel.test.ts` still passes.
