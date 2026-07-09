@@ -368,6 +368,11 @@ function createInitialState(width: number, height: number): GameState {
     splashes: [],
     bounceCooldown: 0,
     finished: false,
+    legStats: [
+      { sum: 0, samples: 0 },
+      { sum: 0, samples: 0 },
+      { sum: 0, samples: 0 },
+    ],
     heel: 0,
     heelSide: 1,
     criticalTimer: 0,
