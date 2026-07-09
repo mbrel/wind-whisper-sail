@@ -569,9 +569,76 @@ export function SailingGame() {
       window.clearTimeout(continueTimerRef.current);
       continueTimerRef.current = null;
     }
+  const resetGame = () => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    if (continueTimerRef.current !== null) {
+      window.clearTimeout(continueTimerRef.current);
+      continueTimerRef.current = null;
+    }
     stateRef.current = createInitialState(window.innerWidth, window.innerHeight);
     setFinished(false);
+    setSummary(null);
   };
+
+  // Repeat the just-completed route with identical waypoint positions so the
+  // player can try to improve their run.
+  const sailSameRoute = () => {
+    const canvas = canvasRef.current;
+    if (!canvas || !stateRef.current) return;
+    if (continueTimerRef.current !== null) {
+      window.clearTimeout(continueTimerRef.current);
+      continueTimerRef.current = null;
+    }
+    const prev = stateRef.current.waypoints.map((w) => ({ ...w }));
+    const fresh = createInitialState(window.innerWidth, window.innerHeight);
+    fresh.waypoints = prev;
+    fresh.boat = { x: prev[0].x, y: prev[0].y };
+    fresh.heading = ensureSailableHeading(
+      bearingDeg(prev[0].x, prev[0].y, prev[1].x, prev[1].y),
+      fresh.windDir,
+    );
+    fresh.currentTarget = 1;
+    fresh.legStats = prev.slice(1).map(() => ({ sum: 0, samples: 0 }));
+    stateRef.current = fresh;
+    setFinished(false);
+    setSummary(null);
+  };
+
+  // Generate a brand-new itinerary. Seeds lastItinerarySig with the just-
+  // completed route's fingerprint so generateItinerary's retry loop is
+  // guaranteed to produce a different path.
+  const sailNewPath = () => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    if (continueTimerRef.current !== null) {
+      window.clearTimeout(continueTimerRef.current);
+      continueTimerRef.current = null;
+    }
+    if (stateRef.current) {
+      lastItinerarySig = sigOf(stateRef.current.waypoints);
+    }
+    stateRef.current = createInitialState(window.innerWidth, window.innerHeight);
+    setFinished(false);
+    setSummary(null);
+  };
+
+  // Snapshot leg averages when the route completes.
+  useEffect(() => {
+    if (!finished) {
+      setSummary(null);
+      return;
+    }
+    const s = stateRef.current;
+    if (!s) return;
+    const legs = s.legStats.map((l) => (l.samples ? l.sum / l.samples : 0));
+    const totalSum = s.legStats.reduce((a, l) => a + l.sum, 0);
+    const totalSamples = s.legStats.reduce((a, l) => a + l.samples, 0);
+    setSummary({
+      avg: totalSamples ? totalSum / totalSamples : 0,
+      legs,
+    });
+  }, [finished]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
