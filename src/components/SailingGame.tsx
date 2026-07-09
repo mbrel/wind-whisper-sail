@@ -481,17 +481,15 @@ export function SailingGame() {
         // steering below can smoothly redirect without fighting the player,
         // and so the sail doesn't get retrimmed mid-bounce. Mirrors the
         // constants used in the bounce block further down.
-        {
-          const _minX = 20, _minY = 20;
-          const _maxX = w - 20, _maxY = h - 20;
-          const _edgeBand = 60;
-          const _penL = Math.max(0, (_minX + _edgeBand - s.boat.x) / _edgeBand);
-          const _penR = Math.max(0, (s.boat.x - (_maxX - _edgeBand)) / _edgeBand);
-          const _penT = Math.max(0, (_minY + _edgeBand - s.boat.y) / _edgeBand);
-          const _penB = Math.max(0, (s.boat.y - (_maxY - _edgeBand)) / _edgeBand);
-          var __bouncePen = Math.max(_penL, _penR, _penT, _penB);
-        }
-        const bounceLock = __bouncePen > 0.5 || s.bounceCooldown > 0;
+        const _minX = 20, _minY = 20;
+        const _maxX = w - 20, _maxY = h - 20;
+        const _edgeBand = 60;
+        const _penL = Math.max(0, (_minX + _edgeBand - s.boat.x) / _edgeBand);
+        const _penR = Math.max(0, (s.boat.x - (_maxX - _edgeBand)) / _edgeBand);
+        const _penT = Math.max(0, (_minY + _edgeBand - s.boat.y) / _edgeBand);
+        const _penB = Math.max(0, (s.boat.y - (_maxY - _edgeBand)) / _edgeBand);
+        const bouncePen = Math.max(_penL, _penR, _penT, _penB);
+        const bounceLock = bouncePen > 0.5 || s.bounceCooldown > 0;
 
         // Combine keyboard (digital) and touch axes (analog -1..1).
         const ax = axisRef.current;
