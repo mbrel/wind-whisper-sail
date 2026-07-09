@@ -170,22 +170,34 @@ function isMobileLayout(width: number, height: number): boolean {
 }
 
 function createInitialState(width: number, height: number): GameState {
-  const waypoints: Waypoint[] = isMobileLayout(width, height)
-    ? [
-        // Top-to-bottom zig-zag. Fractions chosen so each point stays
-        // ≥ ~12% of width from the side edges and ≥ ~10% of height from
-        // the top/bottom, well outside the 60px bounce band.
-        { id: "A", x: width * 0.18, y: height * 0.15 },
-        { id: "B", x: width * 0.82, y: height * 0.38 },
-        { id: "C", x: width * 0.18, y: height * 0.62 },
-        { id: "D", x: width * 0.80, y: height * 0.88 },
-      ]
-    : [
-        { id: "A", x: width * 0.1, y: height * 0.45 },
-        { id: "B", x: width * 0.42, y: height * 0.45 },
-        { id: "C", x: width * 0.72, y: height * 0.78 },
-        { id: "D", x: width * 0.92, y: height * 0.2 },
-      ];
+  let waypoints: Waypoint[];
+  if (isMobileLayout(width, height)) {
+    // Pixel-based padded inner rectangle so every waypoint sits comfortably
+    // OUTSIDE the edge-bounce band (bounce starts 80px from each edge:
+    // minX/Y=20 + edgeBand=60). 96px inset = bounce-band entry + ~16px
+    // approach margin, so the boat can reach each waypoint without the
+    // bounce logic redirecting it away.
+    const insetX = Math.max(96, width * 0.18);
+    const insetY = Math.max(96, height * 0.14);
+    const innerW = Math.max(1, width - 2 * insetX);
+    const innerH = Math.max(1, height - 2 * insetY);
+    const left = insetX;
+    const right = insetX + innerW;
+    const top = insetY;
+    waypoints = [
+      { id: "A", x: left,  y: top },
+      { id: "B", x: right, y: top + innerH * 0.30 },
+      { id: "C", x: left,  y: top + innerH * 0.65 },
+      { id: "D", x: right, y: top + innerH },
+    ];
+  } else {
+    waypoints = [
+      { id: "A", x: width * 0.1, y: height * 0.45 },
+      { id: "B", x: width * 0.42, y: height * 0.45 },
+      { id: "C", x: width * 0.72, y: height * 0.78 },
+      { id: "D", x: width * 0.92, y: height * 0.2 },
+    ];
+  }
   return {
     boat: { x: waypoints[0].x, y: waypoints[0].y },
     heading: 0,
