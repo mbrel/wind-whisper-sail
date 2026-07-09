@@ -161,13 +161,31 @@ interface GameState {
   debug: boolean;          // toggled with D — overlay only, no gameplay effect
 }
 
+// Mobile-shaped viewport: narrow or tall/portrait. On mobile we swap in a
+// vertically-oriented waypoint layout with more edge padding, so every
+// waypoint sits comfortably inside the playable area (well clear of the
+// bounce band at the screen edges).
+function isMobileLayout(width: number, height: number): boolean {
+  return width < 640 || height / width > 1.3;
+}
+
 function createInitialState(width: number, height: number): GameState {
-  const waypoints: Waypoint[] = [
-    { id: "A", x: width * 0.1, y: height * 0.45 },
-    { id: "B", x: width * 0.42, y: height * 0.45 },
-    { id: "C", x: width * 0.72, y: height * 0.78 },
-    { id: "D", x: width * 0.92, y: height * 0.2 },
-  ];
+  const waypoints: Waypoint[] = isMobileLayout(width, height)
+    ? [
+        // Top-to-bottom zig-zag. Fractions chosen so each point stays
+        // ≥ ~12% of width from the side edges and ≥ ~10% of height from
+        // the top/bottom, well outside the 60px bounce band.
+        { id: "A", x: width * 0.18, y: height * 0.15 },
+        { id: "B", x: width * 0.82, y: height * 0.38 },
+        { id: "C", x: width * 0.18, y: height * 0.62 },
+        { id: "D", x: width * 0.80, y: height * 0.88 },
+      ]
+    : [
+        { id: "A", x: width * 0.1, y: height * 0.45 },
+        { id: "B", x: width * 0.42, y: height * 0.45 },
+        { id: "C", x: width * 0.72, y: height * 0.78 },
+        { id: "D", x: width * 0.92, y: height * 0.2 },
+      ];
   return {
     boat: { x: waypoints[0].x, y: waypoints[0].y },
     heading: 0,
