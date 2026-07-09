@@ -323,25 +323,25 @@ function generateItinerary(
 
 function createInitialState(width: number, height: number): GameState {
   const insets = getPlayInsets(width, height);
-  let waypoints: Waypoint[];
-  if (isMobileLayout(width, height)) {
-    const innerH = insets.bottom - insets.top;
-    waypoints = [
-      { id: "A", x: insets.left,  y: insets.top },
-      { id: "B", x: insets.right, y: insets.top + innerH * 0.35 },
-      { id: "C", x: insets.left,  y: insets.top + innerH * 0.70 },
-      { id: "D", x: insets.right, y: insets.top + innerH },
-    ];
-  } else {
-    waypoints = [
-      { id: "A", x: width * 0.1, y: height * 0.45 },
-      { id: "B", x: width * 0.42, y: height * 0.45 },
-      { id: "C", x: width * 0.72, y: height * 0.78 },
-      { id: "D", x: width * 0.92, y: height * 0.2 },
-    ];
-  }
   const windDir = 90;
-  const heading = ensureSailableHeading(0, windDir);
+  // Randomize starting waypoint A inside the padded rectangle. Bias A toward
+  // one edge so the first leg has room to breathe. Mobile: A goes near the
+  // top of the padded rect (already clears the WIND FROM card via insets).
+  const mobile = isMobileLayout(width, height);
+  const innerW = insets.right - insets.left;
+  const innerH = insets.bottom - insets.top;
+  const ax = insets.left + (0.05 + Math.random() * 0.25) * innerW * (Math.random() < 0.5 ? 1 : -1) + innerW * (Math.random() < 0.5 ? 0.15 : 0.85);
+  const ay = mobile
+    ? insets.top + Math.random() * 0.15 * innerH
+    : insets.top + (0.15 + Math.random() * 0.7) * innerH;
+  const A = clampToPlayArea(ax, ay, insets);
+  const waypoints = generateItinerary(width, height, A.x, A.y, windDir);
+  // Snap heading to point from A toward B, guaranteed sailable.
+  const heading = ensureSailableHeading(
+    bearingDeg(waypoints[0].x, waypoints[0].y, waypoints[1].x, waypoints[1].y),
+    windDir,
+  );
+
   return {
     boat: { x: waypoints[0].x, y: waypoints[0].y },
     heading,
