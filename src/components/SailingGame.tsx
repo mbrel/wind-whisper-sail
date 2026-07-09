@@ -172,22 +172,23 @@ function isMobileLayout(width: number, height: number): boolean {
 function createInitialState(width: number, height: number): GameState {
   let waypoints: Waypoint[];
   if (isMobileLayout(width, height)) {
-    // Pixel-based padded inner rectangle so every waypoint sits comfortably
-    // OUTSIDE the edge-bounce band (bounce starts 80px from each edge:
-    // minX/Y=20 + edgeBand=60). 96px inset = bounce-band entry + ~16px
-    // approach margin, so the boat can reach each waypoint without the
-    // bounce logic redirecting it away.
-    const insetX = Math.max(96, width * 0.18);
-    const insetY = Math.max(96, height * 0.14);
-    const innerW = Math.max(1, width - 2 * insetX);
-    const innerH = Math.max(1, height - 2 * insetY);
-    const left = insetX;
-    const right = insetX + innerW;
-    const top = insetY;
+    // Pixel-based padded inner rectangle. Insets are ASYMMETRIC on top so
+    // waypoint A (and the boat's initial rightward leg to B) sits below the
+    // header chrome (WIND STRENGTH pill left, WIND FROM compass card right),
+    // never behind it. Side/bottom insets stay outside the 80px bounce band
+    // (minX/Y=20 + edgeBand=60) with a comfortable approach margin.
+    const sideInset = Math.max(96, width * 0.18);
+    const topInset = Math.max(210, height * 0.28);
+    const bottomInset = Math.max(110, height * 0.14);
+    const innerW = Math.max(1, width - 2 * sideInset);
+    const innerH = Math.max(1, height - topInset - bottomInset);
+    const left = sideInset;
+    const right = sideInset + innerW;
+    const top = topInset;
     waypoints = [
       { id: "A", x: left,  y: top },
-      { id: "B", x: right, y: top + innerH * 0.30 },
-      { id: "C", x: left,  y: top + innerH * 0.65 },
+      { id: "B", x: right, y: top + innerH * 0.35 },
+      { id: "C", x: left,  y: top + innerH * 0.70 },
       { id: "D", x: right, y: top + innerH },
     ];
   } else {
