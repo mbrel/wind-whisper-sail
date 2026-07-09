@@ -153,6 +153,8 @@ interface GameState {
   splashes: Array<{ x: number; y: number; t: number; side: number }>;
   bounceCooldown: number; // seconds; prevents back-to-back speed penalties
   finished: boolean;
+  // Per-leg speed accumulators (0..100 pct). Length = waypoints.length - 1.
+  legStats: Array<{ sum: number; samples: number }>;
   // Heeling / failure state
   heel: number;            // 0..1.2; smoothed leeward tilt magnitude
   heelSide: number;        // +1 or -1; which side the boat leans toward
