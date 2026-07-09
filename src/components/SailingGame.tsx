@@ -161,13 +161,31 @@ interface GameState {
   debug: boolean;          // toggled with D — overlay only, no gameplay effect
 }
 
+// Mobile-shaped viewport: narrow or tall/portrait. On mobile we swap in a
+// vertically-oriented waypoint layout with more edge padding, so every
+// waypoint sits comfortably inside the playable area (well clear of the
+// bounce band at the screen edges).
+function isMobileLayout(width: number, height: number): boolean {
+  return width < 640 || height / width > 1.3;
+}
+
 function createInitialState(width: number, height: number): GameState {
-  const waypoints: Waypoint[] = [
-    { id: "A", x: width * 0.1, y: height * 0.45 },
-    { id: "B", x: width * 0.42, y: height * 0.45 },
-    { id: "C", x: width * 0.72, y: height * 0.78 },
-    { id: "D", x: width * 0.92, y: height * 0.2 },
-  ];
+  const waypoints: Waypoint[] = isMobileLayout(width, height)
+    ? [
+        // Top-to-bottom zig-zag. Fractions chosen so each point stays
+        // ≥ ~12% of width from the side edges and ≥ ~10% of height from
+        // the top/bottom, well outside the 60px bounce band.
+        { id: "A", x: width * 0.18, y: height * 0.15 },
+        { id: "B", x: width * 0.82, y: height * 0.38 },
+        { id: "C", x: width * 0.18, y: height * 0.62 },
+        { id: "D", x: width * 0.80, y: height * 0.88 },
+      ]
+    : [
+        { id: "A", x: width * 0.1, y: height * 0.45 },
+        { id: "B", x: width * 0.42, y: height * 0.45 },
+        { id: "C", x: width * 0.72, y: height * 0.78 },
+        { id: "D", x: width * 0.92, y: height * 0.2 },
+      ];
   return {
     boat: { x: waypoints[0].x, y: waypoints[0].y },
     heading: 0,
@@ -458,6 +476,21 @@ export function SailingGame() {
         // Sign the bow must rotate (in heading-deg space) to REDUCE aWind.
         const towardWindDir = (Math.sign(headingToWind) || 1) as -1 | 1;
 
+        // Boundary-lock pre-check: if the boat is deep inside the edge band
+        // (or just bounced), suppress player steer/trim input so the bounce
+        // steering below can smoothly redirect without fighting the player,
+        // and so the sail doesn't get retrimmed mid-bounce. Mirrors the
+        // constants used in the bounce block further down.
+        const _minX = 20, _minY = 20;
+        const _maxX = w - 20, _maxY = h - 20;
+        const _edgeBand = 60;
+        const _penL = Math.max(0, (_minX + _edgeBand - s.boat.x) / _edgeBand);
+        const _penR = Math.max(0, (s.boat.x - (_maxX - _edgeBand)) / _edgeBand);
+        const _penT = Math.max(0, (_minY + _edgeBand - s.boat.y) / _edgeBand);
+        const _penB = Math.max(0, (s.boat.y - (_maxY - _edgeBand)) / _edgeBand);
+        const bouncePen = Math.max(_penL, _penR, _penT, _penB);
+        const bounceLock = bouncePen > 0.5 || s.bounceCooldown > 0;
+
         // Combine keyboard (digital) and touch axes (analog -1..1).
         const ax = axisRef.current;
         let steerInput = 0; // +1 orzar, -1 arribar
@@ -477,6 +510,11 @@ export function SailingGame() {
         if (keysRef.current.has("ArrowLeft")) trimInput -= 1;
         trimInput += ax.trim;
         trimInput = Math.max(-1, Math.min(1, trimInput));
+
+        if (bounceLock) {
+          steerInput = 0;
+          trimInput = 0;
+        }
 
         // Capsized: lock controls (no steering, no trimming, no forward force).
         // Player can tap any control input to recover early; otherwise auto-reset.
@@ -733,28 +771,43 @@ export function SailingGame() {
           const dot = vx * nx + vy * ny;
           // Only redirect if moving INTO the wall (dot < 0).
           if (dot < 0) {
-            // Aim at a beam reach (a través) instead of a pure reflection so
-            // an unattended bounce never lands head-to-wind. There are two
-            // beam reaches (windDir ± 90°); pick the one whose heading vector
-            // points most inward.
-            const beamA = s.windDir - 90;
-            const beamB = s.windDir + 90;
-            const aRad = (beamA * Math.PI) / 180;
-            const bRad = (beamB * Math.PI) / 180;
-            const aDot = Math.cos(aRad) * nx + Math.sin(aRad) * ny;
-            const bDot = Math.cos(bRad) * nx + Math.sin(bRad) * ny;
-            const targetDeg = aDot >= bDot ? beamA : beamB;
-            // Smoothly turn toward the beam-reach heading. Stronger pull the
-            // deeper we are in the band.
+            // Aim at a sailable heading (beam or broad reach) that points
+            // inward. Candidates: windDir ± 90° (beam, aWind=90°) and
+            // windDir ± 135° (broad, aWind=135°). All four are safely out
+            // of the no-go zone (NOGO_THRESHOLD = 140°). Pick the candidate
+            // with the most positive inward projection; prefer a beam reach
+            // when both a beam and a broad candidate are similarly inward.
+            const candidates = [
+              { deg: s.windDir - 90,  bias: 0.15 },
+              { deg: s.windDir + 90,  bias: 0.15 },
+              { deg: s.windDir - 135, bias: 0.0 },
+              { deg: s.windDir + 135, bias: 0.0 },
+            ];
+            let bestDeg = s.heading;
+            let bestScore = -Infinity;
+            for (const c of candidates) {
+              const r = (c.deg * Math.PI) / 180;
+              const d = Math.cos(r) * nx + Math.sin(r) * ny;
+              const score = d + c.bias;
+              if (score > bestScore) {
+                bestScore = score;
+                bestDeg = c.deg;
+              }
+            }
+            const targetDeg = bestDeg;
+            // Smoothly turn toward the chosen sailable heading. Stronger
+            // pull the deeper we are in the band.
             let diff = ((targetDeg - s.heading + 540) % 360) - 180;
             const turn = diff * Math.min(1, dt * (1.5 + pen * 4));
             s.heading += turn;
 
             // One-shot speed penalty + ripple when we first contact the wall
-            // (penetration nearly 1) and cooldown allows.
+            // (penetration nearly 1) and cooldown allows. Cooldown covers the
+            // input-suppression window so player controls stay locked while
+            // the boat completes its turn back into the playable area.
             if (pen > 0.85 && s.bounceCooldown <= 0) {
               s.speed *= 0.85; // -15%
-              s.bounceCooldown = 0.5;
+              s.bounceCooldown = 0.7;
               s.ripples.push({ x: s.boat.x, y: s.boat.y, t: 0 });
             }
           }
