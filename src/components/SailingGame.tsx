@@ -476,6 +476,23 @@ export function SailingGame() {
         // Sign the bow must rotate (in heading-deg space) to REDUCE aWind.
         const towardWindDir = (Math.sign(headingToWind) || 1) as -1 | 1;
 
+        // Boundary-lock pre-check: if the boat is deep inside the edge band
+        // (or just bounced), suppress player steer/trim input so the bounce
+        // steering below can smoothly redirect without fighting the player,
+        // and so the sail doesn't get retrimmed mid-bounce. Mirrors the
+        // constants used in the bounce block further down.
+        {
+          const _minX = 20, _minY = 20;
+          const _maxX = w - 20, _maxY = h - 20;
+          const _edgeBand = 60;
+          const _penL = Math.max(0, (_minX + _edgeBand - s.boat.x) / _edgeBand);
+          const _penR = Math.max(0, (s.boat.x - (_maxX - _edgeBand)) / _edgeBand);
+          const _penT = Math.max(0, (_minY + _edgeBand - s.boat.y) / _edgeBand);
+          const _penB = Math.max(0, (s.boat.y - (_maxY - _edgeBand)) / _edgeBand);
+          var __bouncePen = Math.max(_penL, _penR, _penT, _penB);
+        }
+        const bounceLock = __bouncePen > 0.5 || s.bounceCooldown > 0;
+
         // Combine keyboard (digital) and touch axes (analog -1..1).
         const ax = axisRef.current;
         let steerInput = 0; // +1 orzar, -1 arribar
@@ -495,6 +512,11 @@ export function SailingGame() {
         if (keysRef.current.has("ArrowLeft")) trimInput -= 1;
         trimInput += ax.trim;
         trimInput = Math.max(-1, Math.min(1, trimInput));
+
+        if (bounceLock) {
+          steerInput = 0;
+          trimInput = 0;
+        }
 
         // Capsized: lock controls (no steering, no trimming, no forward force).
         // Player can tap any control input to recover early; otherwise auto-reset.
