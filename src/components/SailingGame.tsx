@@ -1293,23 +1293,7 @@ export function SailingGame() {
                       %
                     </span>
                   </div>
-                  <div className="mt-2 flex items-center gap-1.5 text-[10px] font-medium uppercase tracking-wider text-foreground/50">
-                    <svg
-                      width="18"
-                      height="10"
-                      viewBox="0 0 18 10"
-                      fill="none"
-                      aria-hidden="true"
-                      className="opacity-60"
-                    >
-                      <path
-                        d="M1 3 H11 M1 7 H8 M11 3 L14 5 L11 7"
-                        stroke="currentColor"
-                        strokeWidth="1.2"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                      />
-                    </svg>
+                  <div className="mt-2 text-[10px] font-medium uppercase tracking-wider text-foreground/50">
                     {t.averageSpeed}
                   </div>
                 </div>
