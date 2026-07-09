@@ -982,6 +982,38 @@ export function SailingGame() {
             if (s.currentTarget >= s.waypoints.length) {
               s.finished = true;
               setFinished(true);
+              // Auto-continue: after a brief celebration, generate a new
+              // randomized itinerary starting from the boat's current
+              // position and resume sailing. Guarded by continueTimerRef so
+              // resetGame and unmount can cancel it.
+              if (continueTimerRef.current !== null) {
+                window.clearTimeout(continueTimerRef.current);
+              }
+              const finishedAt = { x: s.boat.x, y: s.boat.y };
+              continueTimerRef.current = window.setTimeout(() => {
+                continueTimerRef.current = null;
+                const cur = stateRef.current;
+                if (!cur || !cur.finished) return;
+                cur.waypoints = generateItinerary(
+                  window.innerWidth,
+                  window.innerHeight,
+                  cur.boat.x,
+                  cur.boat.y,
+                  cur.windDir,
+                  finishedAt,
+                );
+                cur.heading = ensureSailableHeading(cur.heading, cur.windDir);
+                cur.currentTarget = 1;
+                cur.wake = [];
+                cur.ripples = [];
+                cur.splashes = [];
+                cur.bounceCooldown = 0;
+                cur.tackTimer = 0;
+                cur.tackDir = 0;
+                cur.criticalTimer = 0;
+                cur.finished = false;
+                setFinished(false);
+              }, 1600);
             }
           }
         }
