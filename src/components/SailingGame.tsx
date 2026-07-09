@@ -41,6 +41,10 @@ const STRINGS = {
     finished: "Leg complete!",
     sailAgainHint: "This will reset the course and start a new run.",
     sailAgain: "Sail again",
+    routeComplete: "Route complete",
+    averageSpeed: "Average speed",
+    sailSameRoute: "Sail again",
+    sailNewPath: "Sail a new path",
     zoneDown: "Run",
     zoneBroad: "Broad reach",
     zoneBeam: "Beam reach",
@@ -67,6 +71,10 @@ const STRINGS = {
     finished: "¡Tramo completado!",
     sailAgainHint: "Esto reiniciará el recorrido y comenzará una nueva vuelta.",
     sailAgain: "Navegar otra vez",
+    routeComplete: "Recorrido completado",
+    averageSpeed: "Velocidad media",
+    sailSameRoute: "Navegar otra vez",
+    sailNewPath: "Nueva ruta",
     zoneDown: "Empopada",
     zoneBroad: "Largo",
     zoneBeam: "Través",
@@ -145,6 +153,8 @@ interface GameState {
   splashes: Array<{ x: number; y: number; t: number; side: number }>;
   bounceCooldown: number; // seconds; prevents back-to-back speed penalties
   finished: boolean;
+  // Per-leg speed accumulators (0..100 pct). Length = waypoints.length - 1.
+  legStats: Array<{ sum: number; samples: number }>;
   // Heeling / failure state
   heel: number;            // 0..1.2; smoothed leeward tilt magnitude
   heelSide: number;        // +1 or -1; which side the boat leans toward
@@ -358,6 +368,11 @@ function createInitialState(width: number, height: number): GameState {
     splashes: [],
     bounceCooldown: 0,
     finished: false,
+    legStats: [
+      { sum: 0, samples: 0 },
+      { sum: 0, samples: 0 },
+      { sum: 0, samples: 0 },
+    ],
     heel: 0,
     heelSide: 1,
     criticalTimer: 0,
@@ -517,6 +532,9 @@ export function SailingGame() {
     { startX: number; startY: number; x: number; y: number } | null
   >(null);
   const [finished, setFinished] = useState(false);
+  const [summary, setSummary] = useState<
+    { avg: number; legs: number[] } | null
+  >(null);
   // Start with English to match SSR, then swap to detected locale after
   // mount so hydration doesn't fail on Spanish-locale browsers.
   const [lang, setLang] = useState<"en" | "es">("en");
@@ -553,7 +571,67 @@ export function SailingGame() {
     }
     stateRef.current = createInitialState(window.innerWidth, window.innerHeight);
     setFinished(false);
+    setSummary(null);
   };
+
+  // Repeat the just-completed route with identical waypoint positions so the
+  // player can try to improve their run.
+  const sailSameRoute = () => {
+    const canvas = canvasRef.current;
+    if (!canvas || !stateRef.current) return;
+    if (continueTimerRef.current !== null) {
+      window.clearTimeout(continueTimerRef.current);
+      continueTimerRef.current = null;
+    }
+    const prev = stateRef.current.waypoints.map((w) => ({ ...w }));
+    const fresh = createInitialState(window.innerWidth, window.innerHeight);
+    fresh.waypoints = prev;
+    fresh.boat = { x: prev[0].x, y: prev[0].y };
+    fresh.heading = ensureSailableHeading(
+      bearingDeg(prev[0].x, prev[0].y, prev[1].x, prev[1].y),
+      fresh.windDir,
+    );
+    fresh.currentTarget = 1;
+    fresh.legStats = prev.slice(1).map(() => ({ sum: 0, samples: 0 }));
+    stateRef.current = fresh;
+    setFinished(false);
+    setSummary(null);
+  };
+
+  // Generate a brand-new itinerary. Seeds lastItinerarySig with the just-
+  // completed route's fingerprint so generateItinerary's retry loop is
+  // guaranteed to produce a different path.
+  const sailNewPath = () => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    if (continueTimerRef.current !== null) {
+      window.clearTimeout(continueTimerRef.current);
+      continueTimerRef.current = null;
+    }
+    if (stateRef.current) {
+      lastItinerarySig = sigOf(stateRef.current.waypoints);
+    }
+    stateRef.current = createInitialState(window.innerWidth, window.innerHeight);
+    setFinished(false);
+    setSummary(null);
+  };
+
+  // Snapshot leg averages when the route completes.
+  useEffect(() => {
+    if (!finished) {
+      setSummary(null);
+      return;
+    }
+    const s = stateRef.current;
+    if (!s) return;
+    const legs = s.legStats.map((l) => (l.samples ? l.sum / l.samples : 0));
+    const totalSum = s.legStats.reduce((a, l) => a + l.sum, 0);
+    const totalSamples = s.legStats.reduce((a, l) => a + l.samples, 0);
+    setSummary({
+      avg: totalSamples ? totalSum / totalSamples : 0,
+      legs,
+    });
+  }, [finished]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -872,6 +950,17 @@ export function SailingGame() {
         if (s.capsized) target = 0;
         s.speed += (target - s.speed) * Math.min(1, dt * 5);
 
+        // Per-leg speed accumulator. Records samples in the leg the boat is
+        // currently sailing (leg 0 = A→B while heading to waypoint index 1).
+        if (!s.finished && !s.capsized && s.currentTarget < s.waypoints.length) {
+          const legIdx = s.currentTarget - 1;
+          if (legIdx >= 0 && legIdx < s.legStats.length) {
+            const leg = s.legStats[legIdx];
+            leg.sum += Math.max(0, s.speed) * 100;
+            leg.samples += 1;
+          }
+        }
+
         // Splashes: spawn rate ramps hard inside the critical band so the
         // boat looks like it's plowing rail-down as capsize approaches.
         const critUrgency = Math.max(
@@ -1013,38 +1102,6 @@ export function SailingGame() {
             if (s.currentTarget >= s.waypoints.length) {
               s.finished = true;
               setFinished(true);
-              // Auto-continue: after a brief celebration, generate a new
-              // randomized itinerary starting from the boat's current
-              // position and resume sailing. Guarded by continueTimerRef so
-              // resetGame and unmount can cancel it.
-              if (continueTimerRef.current !== null) {
-                window.clearTimeout(continueTimerRef.current);
-              }
-              const finishedAt = { x: s.boat.x, y: s.boat.y };
-              continueTimerRef.current = window.setTimeout(() => {
-                continueTimerRef.current = null;
-                const cur = stateRef.current;
-                if (!cur || !cur.finished) return;
-                cur.waypoints = generateItinerary(
-                  window.innerWidth,
-                  window.innerHeight,
-                  cur.boat.x,
-                  cur.boat.y,
-                  cur.windDir,
-                  finishedAt,
-                );
-                cur.heading = ensureSailableHeading(cur.heading, cur.windDir);
-                cur.currentTarget = 1;
-                cur.wake = [];
-                cur.ripples = [];
-                cur.splashes = [];
-                cur.bounceCooldown = 0;
-                cur.tackTimer = 0;
-                cur.tackDir = 0;
-                cur.criticalTimer = 0;
-                cur.finished = false;
-                setFinished(false);
-              }, 1600);
             }
           }
         }
@@ -1203,19 +1260,103 @@ export function SailingGame() {
       )}
 
       {finished && (
-        <div className="absolute inset-0 flex items-center justify-center bg-background/50 backdrop-blur-sm">
-          <div className="rounded-2xl bg-background p-8 shadow-xl">
-            <h2 className="mb-2 text-xl font-semibold">{t.finished}</h2>
-            <p className="mb-6 text-sm text-foreground/50">{t.sailAgainHint}</p>
-            <button
-              onClick={resetGame}
-              className="rounded-lg bg-primary px-6 py-2 text-sm font-medium text-primary-foreground transition hover:opacity-90"
-            >
-              {t.sailAgain}
-            </button>
+        <div className="absolute inset-0 z-20 flex items-center justify-center bg-background/60 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-xs rounded-2xl bg-background p-6 shadow-xl ring-1 ring-foreground/10 sm:max-w-sm sm:p-7">
+            <div className="mb-4 flex flex-col items-center">
+              <img
+                src="/apple-touch-icon.png"
+                alt=""
+                aria-hidden="true"
+                className="mb-3 h-12 w-12 rounded-xl"
+              />
+              <p className="text-[11px] font-medium uppercase tracking-widest text-foreground/50">
+                {t.routeComplete}
+              </p>
+            </div>
+
+            {(() => {
+              const avg = Math.round(summary?.avg ?? 0);
+              const color =
+                avg < SPEED_LOW
+                  ? SPEED_COLOR_LOW
+                  : avg < SPEED_HIGH
+                    ? SPEED_COLOR_MID
+                    : SPEED_COLOR_HIGH;
+              return (
+                <div className="mb-5 flex flex-col items-center">
+                  <div
+                    className="font-mono text-6xl font-semibold leading-none tabular-nums"
+                    style={{ color }}
+                  >
+                    {avg}
+                    <span className="ml-1 align-top text-xl font-normal text-foreground/40">
+                      %
+                    </span>
+                  </div>
+                  <div className="mt-2 flex items-center gap-1.5 text-[10px] font-medium uppercase tracking-wider text-foreground/50">
+                    <svg
+                      width="18"
+                      height="10"
+                      viewBox="0 0 18 10"
+                      fill="none"
+                      aria-hidden="true"
+                      className="opacity-60"
+                    >
+                      <path
+                        d="M1 3 H11 M1 7 H8 M11 3 L14 5 L11 7"
+                        stroke="currentColor"
+                        strokeWidth="1.2"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                    </svg>
+                    {t.averageSpeed}
+                  </div>
+                </div>
+              );
+            })()}
+
+            <div className="mb-5 space-y-1.5 border-t border-foreground/10 pt-3">
+              {(["A", "B", "C", "D"] as const).slice(0, -1).map((from, i) => {
+                const to = (["A", "B", "C", "D"] as const)[i + 1];
+                const v = Math.round(summary?.legs?.[i] ?? 0);
+                return (
+                  <div
+                    key={from}
+                    className="flex items-center justify-between text-sm text-foreground/60"
+                  >
+                    <span className="font-mono tracking-wider">
+                      {from} → {to}
+                    </span>
+                    <span className="font-mono tabular-nums">
+                      {v}
+                      <span className="ml-0.5 text-[10px] text-foreground/40">
+                        %
+                      </span>
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="flex flex-col gap-2">
+              <button
+                onClick={sailSameRoute}
+                className="rounded-lg bg-primary px-5 py-2.5 text-sm font-medium text-primary-foreground transition hover:opacity-90"
+              >
+                {t.sailSameRoute}
+              </button>
+              <button
+                onClick={sailNewPath}
+                className="rounded-lg border border-foreground/20 bg-transparent px-5 py-2.5 text-sm font-medium text-foreground/80 transition hover:bg-foreground/5"
+              >
+                {t.sailNewPath}
+              </button>
+            </div>
           </div>
         </div>
       )}
+
     </div>
   );
 }
