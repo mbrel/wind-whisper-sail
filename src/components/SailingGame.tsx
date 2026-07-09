@@ -330,7 +330,7 @@ function createInitialState(width: number, height: number): GameState {
   const mobile = isMobileLayout(width, height);
   const innerW = insets.right - insets.left;
   const innerH = insets.bottom - insets.top;
-  const ax = insets.left + (0.05 + Math.random() * 0.25) * innerW * (Math.random() < 0.5 ? 1 : -1) + innerW * (Math.random() < 0.5 ? 0.15 : 0.85);
+  const ax = insets.left + (Math.random() < 0.5 ? 0.05 : 0.95) * innerW;
   const ay = mobile
     ? insets.top + Math.random() * 0.15 * innerH
     : insets.top + (0.15 + Math.random() * 0.7) * innerH;
