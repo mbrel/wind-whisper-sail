@@ -1280,16 +1280,16 @@ export function SailingGame() {
                 avg < SPEED_LOW
                   ? SPEED_COLOR_LOW
                   : avg < SPEED_HIGH
-                    ? "var(--foreground)"
+                    ? SPEED_COLOR_MID
                     : SPEED_COLOR_HIGH;
               return (
                 <div className="mb-5 flex flex-col items-center">
                   <div
-                    className="font-mono text-6xl font-semibold leading-none tabular-nums"
+                    className="text-6xl font-semibold leading-none"
                     style={{ color }}
                   >
                     {avg}
-                    <span className="ml-1 align-top text-xl font-normal text-foreground/40">
+                    <span className="ml-1 align-top text-xl font-normal">
                       %
                     </span>
                   </div>
@@ -1303,7 +1303,7 @@ export function SailingGame() {
             {(() => {
               const wps = stateRef.current?.waypoints;
               if (!wps || wps.length < 2) return null;
-              const VW = 200, VH = 130, PAD = 22;
+              const VW = 220, VH = 150, PAD = 26;
               const xs = wps.map((w) => w.x);
               const ys = wps.map((w) => w.y);
               const minX = Math.min(...xs), maxX = Math.max(...xs);
@@ -1318,6 +1318,94 @@ export function SailingGame() {
                 y: w.y * scale + oy,
                 id: w.id,
               }));
+
+              // Adaptive sizing based on the tightest waypoint spacing
+              let minSep = Infinity;
+              for (let i = 0; i < pts.length; i++) {
+                for (let j = i + 1; j < pts.length; j++) {
+                  const d = Math.hypot(pts[i].x - pts[j].x, pts[i].y - pts[j].y);
+                  if (d < minSep) minSep = d;
+                }
+              }
+              if (!isFinite(minSep)) minSep = 40;
+              const clamp = (lo: number, hi: number, v: number) =>
+                Math.max(lo, Math.min(hi, v));
+              const wpR = clamp(6, 12, minSep * 0.28);
+              const wpFont = Math.round(wpR * 1.05);
+              const legFont = clamp(9, 12, minSep * 0.22);
+              const labelPad = 3;
+
+              type Box = { cx: number; cy: number; w: number; h: number };
+              const boxesOverlap = (a: Box, b: Box) =>
+                Math.abs(a.cx - b.cx) < (a.w + b.w) / 2 &&
+                Math.abs(a.cy - b.cy) < (a.h + b.h) / 2;
+              const boxToCircleGap = (a: Box, cx: number, cy: number, r: number) => {
+                const dx = Math.max(Math.abs(cx - a.cx) - a.w / 2, 0);
+                const dy = Math.max(Math.abs(cy - a.cy) - a.h / 2, 0);
+                return Math.hypot(dx, dy) - r;
+              };
+
+              const placedLabels: Box[] = [];
+              const legLabels = pts.slice(0, -1).map((p, i) => {
+                const q = pts[i + 1];
+                const v = Math.round(summary?.legs?.[i] ?? 0);
+                const label = `${v}%`;
+                const w = label.length * legFont * 0.6 + labelPad * 2;
+                const h = legFont + labelPad * 2;
+                const dx = q.x - p.x;
+                const dy = q.y - p.y;
+                const len = Math.max(1, Math.hypot(dx, dy));
+                const nx = -dy / len;
+                const ny = dx / len;
+                const off = wpR + legFont * 0.7 + 4;
+
+                const candidates: { cx: number; cy: number }[] = [];
+                for (const t of [0.5, 0.4, 0.6, 0.35, 0.65]) {
+                  const mx = p.x + dx * t;
+                  const my = p.y + dy * t;
+                  for (const s of [1, -1]) {
+                    candidates.push({ cx: mx + nx * off * s, cy: my + ny * off * s });
+                  }
+                }
+
+                let best = candidates[0];
+                let bestScore = -Infinity;
+                for (const c of candidates) {
+                  const cx = clamp(w / 2 + 2, VW - w / 2 - 2, c.cx);
+                  const cy = clamp(h / 2 + 2, VH - h / 2 - 2, c.cy);
+                  const box: Box = { cx, cy, w, h };
+                  let minGap = Infinity;
+                  let hardFail = false;
+                  for (const wp of pts) {
+                    const gap = boxToCircleGap(box, wp.x, wp.y, wpR);
+                    if (gap < 2) hardFail = true;
+                    if (gap < minGap) minGap = gap;
+                  }
+                  for (const pl of placedLabels) {
+                    if (boxesOverlap(box, pl)) hardFail = true;
+                    const gap = Math.hypot(
+                      Math.max(Math.abs(box.cx - pl.cx) - (box.w + pl.w) / 2, 0),
+                      Math.max(Math.abs(box.cy - pl.cy) - (box.h + pl.h) / 2, 0),
+                    );
+                    if (gap < minGap) minGap = gap;
+                  }
+                  const score = (hardFail ? -1000 : 0) + minGap;
+                  if (score > bestScore) {
+                    bestScore = score;
+                    best = { cx, cy };
+                  }
+                }
+                const box: Box = { cx: best.cx, cy: best.cy, w, h };
+                placedLabels.push(box);
+                const color =
+                  v < SPEED_LOW
+                    ? SPEED_COLOR_LOW
+                    : v < SPEED_HIGH
+                      ? SPEED_COLOR_MID
+                      : SPEED_COLOR_HIGH;
+                return { box, label, color };
+              });
+
               return (
                 <div className="mb-5 border-t border-foreground/10 pt-4">
                   <svg
@@ -1342,61 +1430,35 @@ export function SailingGame() {
                         />
                       );
                     })}
-                    {pts.slice(0, -1).map((p, i) => {
-                      const q = pts[i + 1];
-                      const v = Math.round(summary?.legs?.[i] ?? 0);
-                      const color =
-                        v < SPEED_LOW
-                          ? SPEED_COLOR_LOW
-                          : v < SPEED_HIGH
-                            ? "var(--foreground)"
-                            : SPEED_COLOR_HIGH;
-                      const mx = (p.x + q.x) / 2;
-                      const my = (p.y + q.y) / 2;
-                      const dx = q.x - p.x;
-                      const dy = q.y - p.y;
-                      const len = Math.max(1, Math.hypot(dx, dy));
-                      // perpendicular offset (normal)
-                      const OFF = 10;
-                      const nx = -dy / len;
-                      const ny = dx / len;
-                      const lx = mx + nx * OFF;
-                      const ly = my + ny * OFF;
-                      const label = `${v}%`;
-                      const w = label.length * 6 + 6;
-                      const h = 12;
-                      return (
-                        <g key={`lbl-${i}`}>
-                          <rect
-                            x={lx - w / 2}
-                            y={ly - h / 2}
-                            width={w}
-                            height={h}
-                            rx={3}
-                            fill="var(--background)"
-                          />
-                          <text
-                            x={lx}
-                            y={ly}
-                            textAnchor="middle"
-                            dominantBaseline="central"
-                            fontSize={10}
-                            fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
-                            fontWeight={600}
-                            fill={color}
-                            style={{ fontVariantNumeric: "tabular-nums" }}
-                          >
-                            {label}
-                          </text>
-                        </g>
-                      );
-                    })}
+                    {legLabels.map((l, i) => (
+                      <g key={`lbl-${i}`}>
+                        <rect
+                          x={l.box.cx - l.box.w / 2}
+                          y={l.box.cy - l.box.h / 2}
+                          width={l.box.w}
+                          height={l.box.h}
+                          rx={3}
+                          fill="var(--background)"
+                        />
+                        <text
+                          x={l.box.cx}
+                          y={l.box.cy}
+                          textAnchor="middle"
+                          dominantBaseline="central"
+                          fontSize={legFont}
+                          fontWeight={600}
+                          fill={l.color}
+                        >
+                          {l.label}
+                        </text>
+                      </g>
+                    ))}
                     {pts.map((p) => (
                       <g key={`wp-${p.id}`}>
                         <circle
                           cx={p.x}
                           cy={p.y}
-                          r={8}
+                          r={wpR}
                           fill="oklch(0.18 0.01 240)"
                         />
                         <text
@@ -1404,10 +1466,10 @@ export function SailingGame() {
                           y={p.y}
                           textAnchor="middle"
                           dominantBaseline="central"
-                          fontSize={9}
+                          fontSize={wpFont}
                           fontWeight={700}
                           fill="#fff"
-                          fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
+                          fontFamily="ui-sans-serif, system-ui"
                         >
                           {p.id}
                         </text>
@@ -1417,6 +1479,7 @@ export function SailingGame() {
                 </div>
               );
             })()}
+
 
             <div className="flex flex-col gap-2">
               <button
