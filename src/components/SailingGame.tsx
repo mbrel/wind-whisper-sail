@@ -641,11 +641,10 @@ export function SailingGame() {
         // Sign the bow must rotate (in heading-deg space) to REDUCE aWind.
         const towardWindDir = (Math.sign(headingToWind) || 1) as -1 | 1;
 
-        // Boundary-lock pre-check: if the boat is deep inside the edge band
-        // (or just bounced), suppress player steer/trim input so the bounce
-        // steering below can smoothly redirect without fighting the player,
-        // and so the sail doesn't get retrimmed mid-bounce. Mirrors the
-        // constants used in the bounce block further down.
+        // Boundary-lock pre-check: input is only suppressed when the boat is
+        // pressed hard against the wall AND still driving into it. Merely
+        // entering the edge band no longer takes control away — the assist
+        // below blends inward pull with player input.
         const _minX = 20, _minY = 20;
         const _maxX = w - 20, _maxY = h - 20;
         const _edgeBand = 60;
@@ -654,7 +653,14 @@ export function SailingGame() {
         const _penT = Math.max(0, (_minY + _edgeBand - s.boat.y) / _edgeBand);
         const _penB = Math.max(0, (s.boat.y - (_maxY - _edgeBand)) / _edgeBand);
         const bouncePen = Math.max(_penL, _penR, _penT, _penB);
-        const bounceLock = bouncePen > 0.5 || s.bounceCooldown > 0;
+        let _nx = _penL - _penR;
+        let _ny = _penT - _penB;
+        const _nLen = Math.hypot(_nx, _ny) || 1;
+        _nx /= _nLen; _ny /= _nLen;
+        const _hRadPre = (s.heading * Math.PI) / 180;
+        const _dotPre = Math.cos(_hRadPre) * _nx + Math.sin(_hRadPre) * _ny;
+        const bounceLock = bouncePen > 0.9 && _dotPre < 0;
+
 
         // Combine keyboard (digital) and touch axes (analog -1..1).
         const ax = axisRef.current;
