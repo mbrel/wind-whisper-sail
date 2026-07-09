@@ -773,28 +773,43 @@ export function SailingGame() {
           const dot = vx * nx + vy * ny;
           // Only redirect if moving INTO the wall (dot < 0).
           if (dot < 0) {
-            // Aim at a beam reach (a través) instead of a pure reflection so
-            // an unattended bounce never lands head-to-wind. There are two
-            // beam reaches (windDir ± 90°); pick the one whose heading vector
-            // points most inward.
-            const beamA = s.windDir - 90;
-            const beamB = s.windDir + 90;
-            const aRad = (beamA * Math.PI) / 180;
-            const bRad = (beamB * Math.PI) / 180;
-            const aDot = Math.cos(aRad) * nx + Math.sin(aRad) * ny;
-            const bDot = Math.cos(bRad) * nx + Math.sin(bRad) * ny;
-            const targetDeg = aDot >= bDot ? beamA : beamB;
-            // Smoothly turn toward the beam-reach heading. Stronger pull the
-            // deeper we are in the band.
+            // Aim at a sailable heading (beam or broad reach) that points
+            // inward. Candidates: windDir ± 90° (beam, aWind=90°) and
+            // windDir ± 135° (broad, aWind=135°). All four are safely out
+            // of the no-go zone (NOGO_THRESHOLD = 140°). Pick the candidate
+            // with the most positive inward projection; prefer a beam reach
+            // when both a beam and a broad candidate are similarly inward.
+            const candidates = [
+              { deg: s.windDir - 90,  bias: 0.15 },
+              { deg: s.windDir + 90,  bias: 0.15 },
+              { deg: s.windDir - 135, bias: 0.0 },
+              { deg: s.windDir + 135, bias: 0.0 },
+            ];
+            let bestDeg = s.heading;
+            let bestScore = -Infinity;
+            for (const c of candidates) {
+              const r = (c.deg * Math.PI) / 180;
+              const d = Math.cos(r) * nx + Math.sin(r) * ny;
+              const score = d + c.bias;
+              if (score > bestScore) {
+                bestScore = score;
+                bestDeg = c.deg;
+              }
+            }
+            const targetDeg = bestDeg;
+            // Smoothly turn toward the chosen sailable heading. Stronger
+            // pull the deeper we are in the band.
             let diff = ((targetDeg - s.heading + 540) % 360) - 180;
             const turn = diff * Math.min(1, dt * (1.5 + pen * 4));
             s.heading += turn;
 
             // One-shot speed penalty + ripple when we first contact the wall
-            // (penetration nearly 1) and cooldown allows.
+            // (penetration nearly 1) and cooldown allows. Cooldown covers the
+            // input-suppression window so player controls stay locked while
+            // the boat completes its turn back into the playable area.
             if (pen > 0.85 && s.bounceCooldown <= 0) {
               s.speed *= 0.85; // -15%
-              s.bounceCooldown = 0.5;
+              s.bounceCooldown = 0.7;
               s.ripples.push({ x: s.boat.x, y: s.boat.y, t: 0 });
             }
           }
