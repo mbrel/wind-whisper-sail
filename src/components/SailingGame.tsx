@@ -2,6 +2,12 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { WindCompass } from "./WindCompass";
 
+// posthog-js is initialized once in __root.tsx via dynamic import; re-importing
+// here resolves to the same already-initialized singleton module instance.
+const track = (event: string, properties?: Record<string, unknown>) => {
+  import("posthog-js").then(({ default: posthog }) => posthog.capture(event, properties));
+};
+
 type WindLevel = "light" | "medium" | "strong";
 const WIND_STRENGTH_BY_LEVEL: Record<WindLevel, number> = {
   light: 0.85,
@@ -532,6 +538,7 @@ export function SailingGame() {
     { startX: number; startY: number; x: number; y: number } | null
   >(null);
   const [finished, setFinished] = useState(false);
+  const startedRef = useRef(false);
   const [summary, setSummary] = useState<
     { avg: number; legs: number[] } | null
   >(null);
@@ -572,6 +579,7 @@ export function SailingGame() {
     stateRef.current = createInitialState(window.innerWidth, window.innerHeight);
     setFinished(false);
     setSummary(null);
+    track("sail_reset", { variant: "reset" });
   };
 
   // Repeat the just-completed route with identical waypoint positions so the
@@ -596,6 +604,7 @@ export function SailingGame() {
     stateRef.current = fresh;
     setFinished(false);
     setSummary(null);
+    track("sail_reset", { variant: "same_route" });
   };
 
   // Generate a brand-new itinerary. Seeds lastItinerarySig with the just-
@@ -614,6 +623,7 @@ export function SailingGame() {
     stateRef.current = createInitialState(window.innerWidth, window.innerHeight);
     setFinished(false);
     setSummary(null);
+    track("sail_reset", { variant: "new_path" });
   };
 
   // Snapshot leg averages when the route completes.
@@ -664,6 +674,10 @@ export function SailingGame() {
         e.preventDefault();
         keysRef.current.add(e.key);
         setNeedsFocus(false);
+        if (!startedRef.current) {
+          startedRef.current = true;
+          track("sail_started", { input: "keyboard" });
+        }
       }
       if (e.key === "d" || e.key === "D") {
         const s = stateRef.current;
@@ -1102,6 +1116,7 @@ export function SailingGame() {
             if (s.currentTarget >= s.waypoints.length) {
               s.finished = true;
               setFinished(true);
+              track("sail_completed", { wind_level: windLevelRef.current });
             }
           }
         }
@@ -1163,6 +1178,7 @@ export function SailingGame() {
                 onValueChange={(v) => {
                   if (v === "light" || v === "medium" || v === "strong") {
                     setWindLevel(v);
+                    track("wind_level_changed", { wind_level: v });
                   }
                 }}
                 className="gap-1"
@@ -1250,7 +1266,13 @@ export function SailingGame() {
         axisRef={axisRef}
         setIndicator={setTouchIndicator}
         indicator={touchIndicator}
-        onActivity={() => setNeedsFocus(false)}
+        onActivity={() => {
+          setNeedsFocus(false);
+          if (!startedRef.current) {
+            startedRef.current = true;
+            track("sail_started", { input: "touch" });
+          }
+        }}
       />
 
       {needsFocus && !finished && (
