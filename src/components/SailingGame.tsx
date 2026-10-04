@@ -547,6 +547,22 @@ export function SailingGame() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const stateRef = useRef<GameState | null>(null);
   const keysRef = useRef<Set<string>>(new Set());
+  // Counts distinct key-down presses (not OS auto-repeat) since the last
+  // emitSteeringSummary call, so we can send one aggregate event per attempt
+  // instead of one event per keypress.
+  const steeringCountsRef = useRef({ up: 0, down: 0, left: 0, right: 0 });
+  const steeringStartRef = useRef<number | null>(null);
+  const emitSteeringSummary = useCallback(() => {
+    const c = steeringCountsRef.current;
+    const total = c.up + c.down + c.left + c.right;
+    if (total === 0) return;
+    const duration_s = steeringStartRef.current
+      ? Math.round((Date.now() - steeringStartRef.current) / 1000)
+      : null;
+    track("steering_summary", { ...c, total, duration_s });
+    steeringCountsRef.current = { up: 0, down: 0, left: 0, right: 0 };
+    steeringStartRef.current = null;
+  }, []);
   // Continuous touch axes (-1..1). steer: +1 = orzar (toward wind), -1 = arribar.
   // trim: +1 = amollar (ease out), -1 = cazar (sheet in).
   const axisRef = useRef<{ steer: number; trim: number }>({ steer: 0, trim: 0 });
@@ -610,6 +626,7 @@ export function SailingGame() {
     stateRef.current = createInitialState(window.innerWidth, window.innerHeight);
     setFinished(false);
     setSummary(null);
+    emitSteeringSummary();
     track("sail_reset", { variant: "reset" });
   };
 
@@ -635,6 +652,7 @@ export function SailingGame() {
     stateRef.current = fresh;
     setFinished(false);
     setSummary(null);
+    emitSteeringSummary();
     track("sail_reset", { variant: "same_route" });
   };
 
@@ -654,6 +672,7 @@ export function SailingGame() {
     stateRef.current = createInitialState(window.innerWidth, window.innerHeight);
     setFinished(false);
     setSummary(null);
+    emitSteeringSummary();
     track("sail_reset", { variant: "new_path" });
   };
 
@@ -709,6 +728,14 @@ export function SailingGame() {
           startedRef.current = true;
           track("sail_started", { input: "keyboard" });
         }
+        if (!e.repeat) {
+          if (steeringStartRef.current === null) steeringStartRef.current = Date.now();
+          const c = steeringCountsRef.current;
+          if (e.key === "ArrowUp") c.up += 1;
+          else if (e.key === "ArrowDown") c.down += 1;
+          else if (e.key === "ArrowLeft") c.left += 1;
+          else if (e.key === "ArrowRight") c.right += 1;
+        }
       }
       if (e.key === "d" || e.key === "D") {
         const s = stateRef.current;
@@ -724,6 +751,14 @@ export function SailingGame() {
     document.addEventListener("keyup", onKeyUp);
     window.addEventListener("keydown", onKeyDown);
     window.addEventListener("keyup", onKeyUp);
+
+    // Catch people who close the tab or navigate away mid-attempt, without
+    // finishing or resetting — otherwise their steering counts are lost.
+    const onHidden = () => {
+      if (document.visibilityState === "hidden") emitSteeringSummary();
+    };
+    document.addEventListener("visibilitychange", onHidden);
+    window.addEventListener("pagehide", emitSteeringSummary);
 
     // Make canvas focusable and grab focus so arrow keys reach the iframe.
     canvas.tabIndex = 0;
@@ -1147,6 +1182,7 @@ export function SailingGame() {
             if (s.currentTarget >= s.waypoints.length) {
               s.finished = true;
               setFinished(true);
+              emitSteeringSummary();
               track("sail_completed", { wind_level: windLevelRef.current });
             }
           }
@@ -1178,6 +1214,8 @@ export function SailingGame() {
       document.removeEventListener("keyup", onKeyUp);
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("keyup", onKeyUp);
+      document.removeEventListener("visibilitychange", onHidden);
+      window.removeEventListener("pagehide", emitSteeringSummary);
       window.removeEventListener("focus", tryFocus);
       document.removeEventListener("visibilitychange", tryFocus);
       canvas.removeEventListener("pointerdown", onPointerDown);
