@@ -578,6 +578,7 @@ export function SailingGame() {
     }
   });
   const dismissIntro = useCallback(() => {
+    track("intro_dismissed");
     setShowIntro(false);
     try {
       window.localStorage.setItem("sail-away-seen-intro", "1");
