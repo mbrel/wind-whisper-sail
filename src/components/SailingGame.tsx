@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { WindCompass } from "./WindCompass";
 
@@ -57,6 +57,12 @@ const STRINGS = {
     zoneClose: "Close-hauled",
     zoneNoGo: "No-go zone",
     noGoHint: "No-go: can't sail directly into wind",
+    introTitle: "Welcome to Sail Away",
+    introSubtitle: "A small sailing game about reading the wind.",
+    introHowTo: "How to play",
+    introBody: "Adjust the wind and find your way across the sea.",
+    introStart: "Start sailing",
+    introCredit: "An experiment by Martina Pérez",
   },
   es: {
     speed: "Velocidad",
@@ -87,6 +93,12 @@ const STRINGS = {
     zoneClose: "Ceñida",
     zoneNoGo: "Contra viento",
     noGoHint: "Contra viento: no se puede navegar directo al viento",
+    introTitle: "Bienvenido a Sail Away",
+    introSubtitle: "Un pequeño juego de navegación sobre leer el viento.",
+    introHowTo: "Cómo jugar",
+    introBody: "Ajusta el viento y encuentra tu camino a través del mar.",
+    introStart: "Empezar a navegar",
+    introCredit: "Un experimento de Martina Pérez",
   },
 } as const;
 
@@ -538,6 +550,21 @@ export function SailingGame() {
     { startX: number; startY: number; x: number; y: number } | null
   >(null);
   const [finished, setFinished] = useState(false);
+  const [showIntro, setShowIntro] = useState(() => {
+    try {
+      return window.localStorage.getItem("sail-away-seen-intro") !== "1";
+    } catch {
+      return true;
+    }
+  });
+  const dismissIntro = useCallback(() => {
+    setShowIntro(false);
+    try {
+      window.localStorage.setItem("sail-away-seen-intro", "1");
+    } catch {
+      // ignore — worst case the intro reappears next visit
+    }
+  }, []);
   const startedRef = useRef(false);
   const [summary, setSummary] = useState<
     { avg: number; legs: number[] } | null
@@ -1275,13 +1302,45 @@ export function SailingGame() {
         }}
       />
 
-      {needsFocus && !finished && (
+      {needsFocus && !finished && !showIntro && (
         <div className="pointer-events-none absolute bottom-16 left-1/2 -translate-x-1/2 rounded-full bg-foreground/70 px-3 py-1 text-xs text-background">
           {t.needsFocus}
         </div>
       )}
 
-      {finished && (
+      {showIntro && (
+        <div className="absolute inset-0 z-30 flex items-center justify-center bg-background/60 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-xs rounded-2xl bg-background p-6 shadow-xl ring-1 ring-foreground/10 sm:max-w-sm sm:p-7">
+            <h1 className="text-center text-lg font-semibold text-foreground">
+              {t.introTitle}
+            </h1>
+            <p className="mt-1.5 text-center text-sm text-foreground/65">
+              {t.introSubtitle}
+            </p>
+            <div className="mt-5 rounded-xl bg-foreground/5 p-4">
+              <p className="text-[11px] font-medium uppercase tracking-widest text-foreground/50">
+                {t.introHowTo}
+              </p>
+              <p className="mt-1.5 text-sm text-foreground/80">{t.introBody}</p>
+            </div>
+            <button
+              type="button"
+              onClick={dismissIntro}
+              className="mt-5 w-full rounded-full bg-foreground py-2.5 text-sm font-medium text-background transition-opacity hover:opacity-90"
+            >
+              {t.introStart}
+            </button>
+            <a
+              href="https://martinaperez.com/me"
+              className="mt-4 block text-center text-[11px] text-foreground/45 underline decoration-current/30 underline-offset-2 transition-colors hover:text-foreground/70"
+            >
+              {t.introCredit}
+            </a>
+          </div>
+        </div>
+      )}
+
+      {finished && !showIntro && (
         <div className="absolute inset-0 z-20 flex items-center justify-center bg-background/60 p-4 backdrop-blur-sm">
           <div className="w-full max-w-xs rounded-2xl bg-background p-6 shadow-xl ring-1 ring-foreground/10 sm:max-w-sm sm:p-7">
             <div className="mb-4 flex flex-col items-center">
