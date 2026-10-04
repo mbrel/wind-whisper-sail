@@ -64,7 +64,7 @@ const STRINGS = {
     introSteer: ["⛵ ", "Steer", " — ↑ turn to wind · ↓ bear away · ← sheet in · → ease out"] as [string, string, string],
     introPath: ["🌊 ", "Follow the dotted line", " to reach each point"] as [string, string, string],
     introStart: "Start sailing",
-    footerCredit: "An experiment by Martina Pérez",
+    footerCredit: ["An experiment by ", "Martina Pérez"] as [string, string],
   },
   es: {
     speed: "Velocidad",
@@ -102,7 +102,7 @@ const STRINGS = {
     introSteer: ["⛵ ", "Navega", " — ↑ orzar · ↓ arribar · ← cazar vela · → amollar vela"] as [string, string, string],
     introPath: ["🌊 ", "Sigue la línea de puntos", " hasta cada punto"] as [string, string, string],
     introStart: "Empezar a navegar",
-    footerCredit: "Un experimento de Martina Pérez",
+    footerCredit: ["Un experimento de ", "Martina Pérez"] as [string, string],
   },
 } as const;
 
@@ -1191,13 +1191,16 @@ export function SailingGame() {
     >
       <canvas ref={canvasRef} className="absolute inset-0" />
 
-      <a
-        href="https://martinaperez.com/me"
-        onClick={(e) => e.stopPropagation()}
-        className="pointer-events-auto absolute bottom-2 left-1/2 z-10 -translate-x-1/2 text-[10px] text-foreground/35 underline decoration-current/20 underline-offset-2 transition-colors hover:text-foreground/60"
-      >
-        {t.footerCredit}
-      </a>
+      <p className="pointer-events-none absolute bottom-2 left-1/2 z-10 -translate-x-1/2 text-[10px] text-foreground/35">
+        {t.footerCredit[0]}
+        <a
+          href="https://martinaperez.com/me"
+          onClick={(e) => e.stopPropagation()}
+          className="pointer-events-auto font-semibold text-foreground/50 underline decoration-current/30 underline-offset-2 transition-colors hover:text-foreground/80"
+        >
+          {t.footerCredit[1]}
+        </a>
+      </p>
 
       {/* HUD: four corner zones. z-10 so controls sit above TouchSurface. */}
       {!finished && (
