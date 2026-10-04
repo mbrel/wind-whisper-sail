@@ -60,9 +60,11 @@ const STRINGS = {
     introTitle: "Welcome to Sail Away",
     introSubtitle: "A small sailing game about reading the wind.",
     introHowTo: "How to play",
-    introBody: "Adjust the wind and find your way across the sea.",
+    introWind: "🌬️ Pick your wind — Light, Medium, or Strong",
+    introSteer: "⛵ Steer — ↑ turn to wind · ↓ bear away · ← sheet in · → ease out",
+    introPath: "🌊 Follow the dotted line to reach each point",
     introStart: "Start sailing",
-    introCredit: "An experiment by Martina Pérez",
+    footerCredit: "An experiment by Martina Pérez",
   },
   es: {
     speed: "Velocidad",
@@ -96,9 +98,11 @@ const STRINGS = {
     introTitle: "Bienvenido a Sail Away",
     introSubtitle: "Un pequeño juego de navegación sobre leer el viento.",
     introHowTo: "Cómo jugar",
-    introBody: "Ajusta el viento y encuentra tu camino a través del mar.",
+    introWind: "🌬️ Elige el viento — Suave, Medio o Fuerte",
+    introSteer: "⛵ Navega — ↑ orzar · ↓ arribar · ← cazar vela · → amollar vela",
+    introPath: "🌊 Sigue la línea de puntos hasta cada punto",
     introStart: "Empezar a navegar",
-    introCredit: "Un experimento de Martina Pérez",
+    footerCredit: "Un experimento de Martina Pérez",
   },
 } as const;
 
@@ -1187,6 +1191,14 @@ export function SailingGame() {
     >
       <canvas ref={canvasRef} className="absolute inset-0" />
 
+      <a
+        href="https://martinaperez.com/me"
+        onClick={(e) => e.stopPropagation()}
+        className="pointer-events-auto absolute bottom-2 left-1/2 z-10 -translate-x-1/2 text-[10px] text-foreground/35 underline decoration-current/20 underline-offset-2 transition-colors hover:text-foreground/60"
+      >
+        {t.footerCredit}
+      </a>
+
       {/* HUD: four corner zones. z-10 so controls sit above TouchSurface. */}
       {!finished && (
         <>
@@ -1321,7 +1333,11 @@ export function SailingGame() {
               <p className="text-[11px] font-medium uppercase tracking-widest text-foreground/50">
                 {t.introHowTo}
               </p>
-              <p className="mt-1.5 text-sm text-foreground/80">{t.introBody}</p>
+              <ul className="mt-2 space-y-1.5 text-sm text-foreground/80">
+                <li>{t.introWind}</li>
+                <li>{t.introSteer}</li>
+                <li>{t.introPath}</li>
+              </ul>
             </div>
             <button
               type="button"
@@ -1330,12 +1346,6 @@ export function SailingGame() {
             >
               {t.introStart}
             </button>
-            <a
-              href="https://martinaperez.com/me"
-              className="mt-4 block text-center text-[11px] text-foreground/45 underline decoration-current/30 underline-offset-2 transition-colors hover:text-foreground/70"
-            >
-              {t.introCredit}
-            </a>
           </div>
         </div>
       )}
