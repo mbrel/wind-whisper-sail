@@ -1241,7 +1241,10 @@ export function SailingGame() {
         {t.footerCredit[0]}
         <a
           href="https://martinaperez.com/me"
-          onClick={(e) => e.stopPropagation()}
+          onClick={(e) => {
+            e.stopPropagation();
+            track("attribution_clicked");
+          }}
           className="pointer-events-auto font-semibold text-foreground/50 underline decoration-current/30 underline-offset-2 transition-colors hover:text-foreground/80"
         >
           {t.footerCredit[1]}
