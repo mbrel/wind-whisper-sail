@@ -60,9 +60,9 @@ const STRINGS = {
     introTitle: "Welcome to Sail Away",
     introSubtitle: "A small sailing game about reading the wind.",
     introHowTo: "How to play",
-    introWind: "🌬️ Pick your wind — Light, Medium, or Strong",
-    introSteer: "⛵ Steer — ↑ turn to wind · ↓ bear away · ← sheet in · → ease out",
-    introPath: "🌊 Follow the dotted line to reach each point",
+    introWind: ["🌬️ ", "Pick your wind", " — Light, Medium, or Strong"] as [string, string, string],
+    introSteer: ["⛵ ", "Steer", " — ↑ turn to wind · ↓ bear away · ← sheet in · → ease out"] as [string, string, string],
+    introPath: ["🌊 ", "Follow the dotted line", " to reach each point"] as [string, string, string],
     introStart: "Start sailing",
     footerCredit: "An experiment by Martina Pérez",
   },
@@ -98,9 +98,9 @@ const STRINGS = {
     introTitle: "Bienvenido a Sail Away",
     introSubtitle: "Un pequeño juego de navegación sobre leer el viento.",
     introHowTo: "Cómo jugar",
-    introWind: "🌬️ Elige el viento — Suave, Medio o Fuerte",
-    introSteer: "⛵ Navega — ↑ orzar · ↓ arribar · ← cazar vela · → amollar vela",
-    introPath: "🌊 Sigue la línea de puntos hasta cada punto",
+    introWind: ["🌬️ ", "Elige el viento", " — Suave, Medio o Fuerte"] as [string, string, string],
+    introSteer: ["⛵ ", "Navega", " — ↑ orzar · ↓ arribar · ← cazar vela · → amollar vela"] as [string, string, string],
+    introPath: ["🌊 ", "Sigue la línea de puntos", " hasta cada punto"] as [string, string, string],
     introStart: "Empezar a navegar",
     footerCredit: "Un experimento de Martina Pérez",
   },
@@ -1334,15 +1334,15 @@ export function SailingGame() {
                 {t.introHowTo}
               </p>
               <ul className="mt-2 space-y-1.5 text-sm text-foreground/80">
-                <li>{t.introWind}</li>
-                <li>{t.introSteer}</li>
-                <li>{t.introPath}</li>
+                <li>{t.introWind[0]}<strong className="font-semibold">{t.introWind[1]}</strong>{t.introWind[2]}</li>
+                <li>{t.introSteer[0]}<strong className="font-semibold">{t.introSteer[1]}</strong>{t.introSteer[2]}</li>
+                <li>{t.introPath[0]}<strong className="font-semibold">{t.introPath[1]}</strong>{t.introPath[2]}</li>
               </ul>
             </div>
             <button
               type="button"
               onClick={dismissIntro}
-              className="mt-5 w-full rounded-full bg-foreground py-2.5 text-sm font-medium text-background transition-opacity hover:opacity-90"
+              className="mt-5 w-full cursor-pointer rounded-full bg-foreground py-2.5 text-sm font-medium text-background transition-opacity hover:opacity-90"
             >
               {t.introStart}
             </button>
