@@ -570,13 +570,20 @@ export function SailingGame() {
     { startX: number; startY: number; x: number; y: number } | null
   >(null);
   const [finished, setFinished] = useState(false);
-  const [showIntro, setShowIntro] = useState(() => {
+  // Starts false so server-rendered HTML and the first client render match
+  // exactly (the server has no localStorage) — the real decision happens in
+  // the effect below, after mount, which avoids a flash on refresh instead
+  // of causing one.
+  const [showIntro, setShowIntro] = useState(false);
+  useEffect(() => {
     try {
-      return window.localStorage.getItem("sail-away-seen-intro") !== "1";
+      if (window.localStorage.getItem("sail-away-seen-intro") !== "1") {
+        setShowIntro(true);
+      }
     } catch {
-      return true;
+      setShowIntro(true);
     }
-  });
+  }, []);
   const dismissIntro = useCallback(() => {
     track("intro_dismissed");
     setShowIntro(false);
