@@ -158,7 +158,8 @@ export function WindCompass({
             />
           );
         })}
-        {(["N", "E", "S", "W"] as const).map((lbl, i) => {
+        {/* Ring letters follow the language (W is "O" in Spanish). */}
+        {[0, 2, 4, 6].map((k) => cardinalNames[k]).map((lbl, i) => {
           const a = (i * 90 * Math.PI) / 180;
           const rr = inner - 14;
           return (
@@ -169,7 +170,7 @@ export function WindCompass({
               fontSize={9}
               fontWeight={700}
               textAnchor="middle"
-              fill={lbl === "N" ? "oklch(0.55 0.18 25)" : "oklch(0.35 0.04 240)"}
+              fill={i === 0 ? "oklch(0.55 0.18 25)" : "oklch(0.35 0.04 240)"}
               fontFamily="ui-sans-serif, system-ui, sans-serif"
             >
               {lbl}

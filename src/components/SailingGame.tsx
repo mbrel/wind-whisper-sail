@@ -65,6 +65,7 @@ const STRINGS = {
     introPath: ["🌊 ", "Follow the dotted line", " to reach each point"] as [string, string, string],
     introStart: "Start sailing",
     footerCredit: ["An experiment by ", "Martina Pérez"] as [string, string],
+    completedRoute: "Completed route",
   },
   es: {
     speed: "Velocidad",
@@ -103,6 +104,7 @@ const STRINGS = {
     introPath: ["🌊 ", "Sigue la línea de puntos", " hasta cada punto"] as [string, string, string],
     introStart: "Empezar a navegar",
     footerCredit: ["Un experimento de ", "Martina Pérez"] as [string, string],
+    completedRoute: "Recorrido completado",
   },
 } as const;
 
@@ -603,6 +605,7 @@ export function SailingGame() {
   useEffect(() => {
     const detected = detectLang();
     setModuleLang(detected);
+    document.documentElement.lang = detected;
     if (detected !== "en") setLang(detected);
   }, []);
   const t = STRINGS[lang];
@@ -1555,7 +1558,7 @@ export function SailingGame() {
                     viewBox={`0 0 ${VW} ${VH}`}
                     className="h-auto w-full"
                     role="img"
-                    aria-label="Completed route"
+                    aria-label={t.completedRoute}
                   >
                     {pts.slice(0, -1).map((p, i) => {
                       const q = pts[i + 1];
