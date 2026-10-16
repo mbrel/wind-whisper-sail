@@ -4,11 +4,14 @@ import { SailingGame } from "@/components/SailingGame";
 export const Route = createFileRoute("/")({
   head: () => ({
     meta: [
-      { title: "Beam Reach — Sailing Trainer" },
+      // Same as __root: this route used to override them with the project's
+      // old name ("Beam Reach — Sailing Trainer"), which is what search
+      // engines and link previews showed.
+      { title: "Sail Away · Learn to sail through play" },
       {
         name: "description",
         content:
-          "A minimalist 2D sailing simulator. Learn to maintain a beam reach and trim your sail as the wind shifts.",
+          "An interactive 2D sailing simulator. Navigate a course, trim your sails, and learn the physics of wind — tacking, heeling, and points of sail. Free, runs in your browser.",
       },
     ],
   }),
